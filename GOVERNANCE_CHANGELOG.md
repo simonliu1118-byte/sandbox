@@ -1,5 +1,9 @@
 # Sandbox Governance Changelog
 
+## 1.2.9 — 2026/11/30
+
+- `apps/GDriveDownloader/PROJECT_RULES.md` 第 2 節修正下載機制的根本做法：不得再用 CDP `Fetch.takeResponseBodyAsStream` + `IO.read` 讀取回應位元組寫檔（實測發現多個互不相關的檔案都會卡在完全相同的固定位元組數，代表是該 CDP 路徑本身的固定緩衝區限制，不是網路問題，重試無法解決）；改為固定用 CDP `Fetch.continueResponse` 只改寫 response header 加上 `Content-Disposition: attachment`，把回應交還 Chromium 原生下載管線（`CoreWebView2.DownloadStarting` / `CoreWebView2DownloadOperation`）處理實際的位元組寫檔與進度回報。
+
 ## 1.2.8 — 2026/10/16
 
 - `apps/GDriveDownloader/PROJECT_RULES.md` 第 2 節修正「慢速來源完整下載到底」的規則：不得把速度門檻完全設為 0（實測會導致連線真的停滯時完全偵測不到，畫面卡住不報錯），改為保留遠低於一般門檻的最低速度（預設 2 KB/s、暖機 20 秒）分辨「真慢」與「停滯」，停滯時改用全新連線重試固定次數後才視為失敗；另外固定下載進度文字需依大小自動切換 KB／MB 顯示單位，不得固定只用 KB。

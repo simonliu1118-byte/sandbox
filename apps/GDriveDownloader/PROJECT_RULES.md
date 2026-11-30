@@ -20,7 +20,9 @@
 - 分析視窗（`ScannerForm`）完成初次分析後不得關閉，必須維持靜音背景播放直到整個下載工作階段結束（成功或失敗）：持續播放會讓 Drive 自然產生更多、有時分配到不同邊緣伺服器的 `videoplayback` 請求，用來在候選來源用盡且仍然慢速時直接撿新的下載點，不必整個重新導覽頁面。下載端固定用輪詢（預設間隔 4 秒、最多累計等待 60 秒沒有新候選才放棄）讀取分析視窗持續增長的候選清單，不得改回「關閉後重開一個新分析視窗」的做法。仍然找不到更快的來源時，才改用最後一個候選以慢速下載到底，不得因為慢速就整體失敗。
 - 上一條的「慢速下載到底」不得完全關閉速度監控（曾經把速度門檻設為 0，結果連線真的中斷／停滯時完全偵測不到，畫面卡住不動也不會報錯）：必須保留一個遠低於一般門檻（50 KB/s）的最低門檻（預設 2 KB/s，暖機期拉長為 20 秒）用來分辨「真的很慢但還在傳輸」與「已經停滯」；只有真正停滯時才重試（固定用全新的 `StreamFetcher`／隱藏 WebView2 視窗重新連線，不得重用剛卡住的同一個連線重新導覽同一網址），重試固定次數（預設 3 次）後仍停滯才視為該次下載失敗。
 - 下載進度文字一律依數值大小自動切換單位（未滿 1 MB 顯示 KB，達 1 MB 以上顯示 MB，到小數點後一位），不得固定只用 KB 呈現：Google Drive 影片常見數百 MB，純 KB 數字難以閱讀。
-- 實際下載一律使用同一個已登入的 WebView2 瀏覽器 session，透過 CDP 的 `Fetch` domain 在 Response 階段攔截目標 `videoplayback` 請求並用 `IO.read` 串流寫檔；不得另外用複製出來的 cookie／URL 交給外部 HTTP client（`HttpClient`、`yt-dlp` 等）發送請求，避免重新踩到 403 的坑。
+- **實際下載一律使用 WebView2 原生下載引擎（`CoreWebView2.DownloadStarting` + `CoreWebView2DownloadOperation`），不得使用 CDP `Fetch.takeResponseBodyAsStream` + `IO.read` 把回應位元組一塊一塊讀出來寫檔。** 這是修正舊版「下載到一半完全卡死、進度條停在同一個固定位元組數不動」的根本病灶：實測發現多個互不相關的檔案／連線都會卡在完全相同的位元組數，這代表卡住的原因是 CDP 這條「攔截 Response 階段並用 IO.read 讀取」路徑本身有固定大小的內部緩衝區限制，不是網路忽快忽慢的問題，光靠重試或拉長逾時無法解決。
+- 由於 `videoplayback` 回應預設是 `video/mp4`、沒有 `Content-Disposition`，WebView2 單純 `Navigate()` 只會把影片在隱藏視窗裡播放而不會觸發下載；而 `<a download>` 這種純前端技巧對這種跨網域網址不可靠（瀏覽器只有在回應本身已標示 `attachment` 時才會對跨網域連結保留 download 行為）。因此固定流程改為：用 CDP `Fetch.enable`（`requestStage: "Response"`）攔截到回應後，只改寫 response header 加上 `Content-Disposition: attachment`，再呼叫 `Fetch.continueResponse` 把（僅改了 header 的）回應交還給 Chromium 原生的導覽／下載管線接手——完全不經手 body，也就不會再踩到上述的固定緩衝區卡死問題；`Navigate()` 到該網址後，WebView2 會因為 header 被改成 attachment 而觸發 `DownloadStarting`，後續由 `CoreWebView2DownloadOperation` 負責把位元組直接串流寫到磁碟並回報進度／完成／中斷。
+- 不得另外用複製出來的 cookie／URL 交給外部 HTTP client（`HttpClient`、`yt-dlp` 等）發送請求，避免重新踩到 403 的坑。
 - 候選來源網址只需移除 `range` 與 `ump` 這兩個查詢參數即可取得完整串流網址；其餘參數（含 `rn`、`rbuf` 等）維持原樣，不得額外增刪。
 
 ## 3. Google 登入與私人影片授權
