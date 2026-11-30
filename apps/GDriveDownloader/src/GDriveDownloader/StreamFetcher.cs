@@ -190,7 +190,7 @@ internal sealed class StreamFetcher : IDisposable
             {
                 var receivedBytes = operation.BytesReceived;
                 var totalBytes = operation.TotalBytesToReceive;
-                onProgress?.Invoke(receivedBytes, stopwatch.Elapsed.TotalSeconds, totalBytes > 0 ? totalBytes : null);
+                onProgress?.Invoke(receivedBytes, stopwatch.Elapsed.TotalSeconds, totalBytes > 0 ? (long?)totalBytes : null);
 
                 if (minAcceptableBytesPerSecond <= 0 || abortedForSlow)
                 {
