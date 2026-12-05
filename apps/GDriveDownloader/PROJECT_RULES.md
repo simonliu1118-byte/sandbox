@@ -12,17 +12,17 @@
 
 ## 2. 畫質策略
 
-- **畫質解析權威固定為「實際播放 + 真實網路請求分析」，不得回頭改用 `yt-dlp` 或其他靜態猜測畫質清單的做法。** 這是為了修正舊版「無法正確辨識畫質」的根本病灶：單純複製 cookie 給外部 HTTP client（含 `yt-dlp --cookies`）在 Google Drive 的 `videoplayback` 端點上會被判定為非瀏覽器連線，實測回應 HTTP 403。
+- **畫質解析權威固定為「實際播放 + 真實網路請求分析」，不得回頭改用 `yt-dlp` 或其他靜態猜測畫質清單的做法。** 這是為了修正舊版「無法正確辨識畫質」的根本病灶。
 - 正確流程固定為：用 WebView2（偽裝一般桌面版 Chrome User-Agent，見第 3 節）開啟 Drive 播放頁、觸發播放，Drive 會呼叫其 `workspacevideo-pa.clients6.google.com/v1/drive/media/<id>/playback` API；用 CDP `Network.getResponseBody` 讀出該次回應內容，解析 `mediaStreamingData.serializedHouseBrandPlayerResponse`（本身又是一段 JSON 字串）裡的 `streamingData.formats`（合併音視訊）與 `streamingData.adaptiveFormats`（分離音視訊）兩個陣列，每筆依 `itag` 分類畫質，直接取得真正的 `videoplayback` 網址；不得自行呼叫 Drive 內部 API 猜測畫質清單或另外實作一套 URL 猜測邏輯。
 - 上述 playback API 回應解析是畫質清單的主要來源；`WebResourceRequested`（搭配 `AddWebResourceRequestedFilter`）被動監聽播放器實際產生的 `videoplayback` 請求維持作為輔助／備援偵測機制，不得移除：Google 這個 API 端點未來可能再變動，被動監聽是萬一 playback API 格式改變時的降級手段。
 - WebView2 預設 User-Agent 帶有 `Edg/` 等識別字元，Google Drive 會因此判定為嵌入式瀏覽器而改走 `workspacevideo` API；經實測改用一般桌面版 Chrome User-Agent 字串（見第 3 節）不影響 `workspacevideo` API 的使用，此 API 本身即為目前的正式資料來源，不得因為改了 UA 就重新假設「一定會拿到舊版 `videoplayback` 直接請求」。
 - 下載一律「自動選擇偵測到的最高可用畫質」；同一畫質若偵測到多個候選來源，下載速度過慢（預設 < 50 KB/s，暖機期預設 8 秒）時依序改試下一個候選。
 - 分析視窗（`ScannerForm`）完成初次分析後不得關閉，必須維持靜音背景播放直到整個下載工作階段結束（成功或失敗）：持續播放會讓 Drive 自然產生更多、有時分配到不同邊緣伺服器的 `videoplayback` 請求，用來在候選來源用盡且仍然慢速時直接撿新的下載點，不必整個重新導覽頁面。下載端固定用輪詢（預設間隔 4 秒、最多累計等待 60 秒沒有新候選才放棄）讀取分析視窗持續增長的候選清單，不得改回「關閉後重開一個新分析視窗」的做法。仍然找不到更快的來源時，才改用最後一個候選以慢速下載到底，不得因為慢速就整體失敗。
-- 上一條的「慢速下載到底」不得完全關閉速度監控（曾經把速度門檻設為 0，結果連線真的中斷／停滯時完全偵測不到，畫面卡住不動也不會報錯）：必須保留一個遠低於一般門檻（50 KB/s）的最低門檻（預設 2 KB/s，暖機期拉長為 20 秒）用來分辨「真的很慢但還在傳輸」與「已經停滯」；只有真正停滯時才重試（固定用全新的 `StreamFetcher`／隱藏 WebView2 視窗重新連線，不得重用剛卡住的同一個連線重新導覽同一網址），重試固定次數（預設 3 次）後仍停滯才視為該次下載失敗。
+- 上一條的「慢速下載到底」不得完全關閉速度監控（曾經把速度門檻設為 0，結果連線真的中斷／停滯時完全偵測不到，畫面卡住不動也不會報錯）：必須保留一個遠低於一般門檻（50 KB/s）的最低門檻（預設 2 KB/s，暖機期拉長為 20 秒）用來分辨「真的很慢但還在傳輸」與「已經停滯」；只有真正停滯時才重新發出請求重試，重試固定次數（預設 3 次）後仍停滯才視為該次下載失敗。下載中只要連續 20 秒收不到任何資料，即視為連線停滯並中止該次請求，不得無限等待。
 - 下載進度文字一律依數值大小自動切換單位（未滿 1 MB 顯示 KB，達 1 MB 以上顯示 MB，到小數點後一位），不得固定只用 KB 呈現：Google Drive 影片常見數百 MB，純 KB 數字難以閱讀。
-- **實際下載一律使用 WebView2 原生下載引擎（`CoreWebView2.DownloadStarting` + `CoreWebView2DownloadOperation`），不得使用 CDP `Fetch.takeResponseBodyAsStream` + `IO.read` 把回應位元組一塊一塊讀出來寫檔。** 這是修正舊版「下載到一半完全卡死、進度條停在同一個固定位元組數不動」的根本病灶：實測發現多個互不相關的檔案／連線都會卡在完全相同的位元組數，這代表卡住的原因是 CDP 這條「攔截 Response 階段並用 IO.read 讀取」路徑本身有固定大小的內部緩衝區限制，不是網路忽快忽慢的問題，光靠重試或拉長逾時無法解決。
-- 由於 `videoplayback` 回應預設是 `video/mp4`、沒有 `Content-Disposition`，WebView2 單純 `Navigate()` 只會把影片在隱藏視窗裡播放而不會觸發下載；而 `<a download>` 這種純前端技巧對這種跨網域網址不可靠（瀏覽器只有在回應本身已標示 `attachment` 時才會對跨網域連結保留 download 行為）。因此固定流程改為：用 CDP `Fetch.enable`（`requestStage: "Response"`）攔截到回應後，只改寫 response header 加上 `Content-Disposition: attachment`，再呼叫 `Fetch.continueResponse` 把（僅改了 header 的）回應交還給 Chromium 原生的導覽／下載管線接手——完全不經手 body，也就不會再踩到上述的固定緩衝區卡死問題；`Navigate()` 到該網址後，WebView2 會因為 header 被改成 attachment 而觸發 `DownloadStarting`，後續由 `CoreWebView2DownloadOperation` 負責把位元組直接串流寫到磁碟並回報進度／完成／中斷。
-- 不得另外用複製出來的 cookie／URL 交給外部 HTTP client（`HttpClient`、`yt-dlp` 等）發送請求，避免重新踩到 403 的坑。
+- **實際下載固定照使用者的手動流程：對移除 `range`／`ump` 後的 `videoplayback` 網址發出一次普通的 HTTP GET，完整下載整個檔案並直接串流寫入磁碟（`HttpMediaDownloader`）。** 請求必須帶上已登入 WebView2 session 對該網址的 cookie（`CoreWebView2.CookieManager`），以及與 `BrowserIdentity.DesktopChromeUserAgent` 一致的 User-Agent、`Referer: https://drive.google.com/`、`Origin: https://drive.google.com`，並優先使用 HTTP/2；實測沒有這些標頭時 Google 回應 HTTP 403，帶上後回應 200 並取得完整檔案。
+- 不得再用 CDP `Fetch.takeResponseBodyAsStream` + `IO.read` 讀取回應寫檔，也不得用 WebView2 導覽／`DownloadStarting` 之類的方式讓內嵌瀏覽器「代為下載」：這兩種都不是使用者的手動流程，實機測試分別出現「卡在固定位元組數」與「下載從未開始」。
+- 回應若不是影音、而是文字／JSON 或極小的非媒體內容（使用者手動流程的第 5 步：回應是一段可再連過去的網址），必須從內容中取出下一個網址（還原 `&amp;`、`&`），若為 `videoplayback` 網址一樣只移除 `range`／`ump`，再重新請求，最多轉換 6 次。
 - 候選來源網址只需移除 `range` 與 `ump` 這兩個查詢參數即可取得完整串流網址；其餘參數（含 `rn`、`rbuf` 等）維持原樣，不得額外增刪。
 
 ## 3. Google 登入與私人影片授權
@@ -37,7 +37,7 @@
 
 - 佇列模式固定為「使用者每次貼上單一連結後加入佇列，程式依加入順序逐一下載」；不提供批次貼上多連結一次匯入的介面。
 - 佇列處理為循序（同一時間僅下載一個項目），可由使用者中途要求停止整個佇列；停止只影響尚未開始的項目，進行中項目視為取消。
-- 同一個項目內的視訊與音訊兩條串流下載為並行（各自用獨立的 `StreamFetcher`／隱藏 WebView2 視窗同時下載），不得改回「先下載完視訊才開始下載音訊」的循序做法；這與「同一時間僅下載一個項目」的佇列規則並不衝突，指的是跨項目循序、項目內並行。
+- 同一個項目內的視訊與音訊兩條串流下載為並行（各自發出獨立的 HTTP 請求同時下載），不得改回「先下載完視訊才開始下載音訊」的循序做法；這與「同一時間僅下載一個項目」的佇列規則並不衝突，指的是跨項目循序、項目內並行。
 - 主介面任務清單採「一個項目一張卡片」呈現，每張卡片需同時顯示：目前執行狀態、視訊下載進度條、音訊下載進度條（無音訊來源時顯示「無音訊來源」而非進度條跑動）；每張卡片需提供各自的停止／移除按鈕：對尚未開始或已結束的項目按下即直接從清單移除，對進行中的項目按下則先取消該項目的下載，完成取消後才從清單移除，不需使用者再額外確認或點兩次。
 - 下載中的詳細位元組數／速度等細節一律只呈現在對應卡片的進度條與文字上，不得持續灌進下方「執行紀錄」文字區塊；執行紀錄只保留離散事件（例如切換來源、下載失敗、完成合併等），避免被高頻率的進度訊息洗版。
 
@@ -45,7 +45,7 @@
 
 - `ffmpeg.exe`（僅用於將分開下載的視訊／音訊合併為單一 mp4）由 CI 在 Windows runner 上下載並與 `GDriveDownloader.exe` 一起放進正式發行 ZIP，使用者不需另外等待程式首次執行時才下載；不隨 Git 提交，也不內嵌於 `GDriveDownloader.exe` 本身（維持獨立 exe，方便單獨更新）。
 - 程式啟動時優先使用與 `GDriveDownloader.exe` 同層的 `ffmpeg.exe`；找不到時才退回本機 `%LOCALAPPDATA%\GDriveDownloader\tools` 執行期下載作為保底（例如開發時直接執行未封裝的 build），不得反過來把执行期下載當成正式發行的主要取得方式。
-- 畫質偵測與實際媒體下載不依賴任何第三方下載工具（不使用 `yt-dlp` 或其他外部下載器），一律透過 WebView2 自身的 Chrome DevTools Protocol 完成，見第 2 節。
+- 畫質偵測與實際媒體下載不依賴任何第三方下載工具（不使用 `yt-dlp` 或其他外部下載器）：畫質偵測透過 WebView2 與 Chrome DevTools Protocol，實際下載透過 .NET 內建 `HttpClient`，見第 2 節。
 - 上述 CI 下載或執行期保底下載的第三方工具二進位檔，不屬於根 `REPOSITORY_RULES.md` 第 5.1 節「Binary asset source integrity SOP」規範對象；該節僅規範提交進 Git、影響產品輸出的專案自有 binary source。
 - 若上游下載來源失效，屬已知風險並應於下次維護時檢視，不視為需要把第三方工具二進位檔改為提交進 Git 的理由。
 

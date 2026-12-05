@@ -1,5 +1,9 @@
 # Sandbox Governance Changelog
 
+## 1.2.11 — 2026/12/05
+
+- `apps/GDriveDownloader/PROJECT_RULES.md` 第 2、4、5 節改寫下載機制：實際下載固定照使用者的手動流程，對移除 `range`／`ump` 後的 `videoplayback` 網址發出一次普通 HTTP GET 完整下載，並帶上已登入 WebView2 session 的 cookie 與瀏覽器標頭（User-Agent、Referer、Origin）；取消 1.2.10 的 WebView2 原生下載做法（實機測試下載從未開始），並移除先前「不得使用外部 HTTP client」的規則（該規則依據的 403 只發生在缺少瀏覽器標頭時，實測補上標頭即可正常下載）。另固定回應為文字網址時需跳轉（最多 6 次），以及連續 20 秒收不到資料即視為停滯。
+
 ## 1.2.10 — 2026/11/30
 
 - `apps/GDriveDownloader/PROJECT_RULES.md` 第 2 節修正下載機制的根本做法：不得再用 CDP `Fetch.takeResponseBodyAsStream` + `IO.read` 讀取回應位元組寫檔（實測發現多個互不相關的檔案都會卡在完全相同的固定位元組數，代表是該 CDP 路徑本身的固定緩衝區限制，不是網路問題，重試無法解決）；改為固定用 CDP `Fetch.continueResponse` 只改寫 response header 加上 `Content-Disposition: attachment`，把回應交還 Chromium 原生下載管線（`CoreWebView2.DownloadStarting` / `CoreWebView2DownloadOperation`）處理實際的位元組寫檔與進度回報。

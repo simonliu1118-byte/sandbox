@@ -43,6 +43,17 @@ internal sealed class ScannerForm : Form
 
     public Task WaitUntilDoneAsync() => _readySignal.Task;
 
+    /// <summary>
+    /// The Cookie header a browser in this logged-in session would send to
+    /// <paramref name="url"/>, so private videos authorize the same way they do
+    /// when the user downloads by hand.
+    /// </summary>
+    public async Task<string> GetCookieHeaderAsync(string url)
+    {
+        var cookies = await _webView.CoreWebView2.CookieManager.GetCookiesAsync(url);
+        return string.Join("; ", cookies.Select(c => $"{c.Name}={c.Value}"));
+    }
+
     private async Task InitializeAsync()
     {
         var env = await CoreWebView2Environment.CreateAsync(userDataFolder: AppPaths.WebView2ProfileDir);
@@ -275,7 +286,7 @@ internal sealed class ScannerForm : Form
                     continue;
                 }
 
-                var cleanedUrl = CleanUrl(url);
+                var cleanedUrl = VideoUrl.Clean(url);
 
                 lock (_candidates)
                 {
@@ -356,7 +367,7 @@ internal sealed class ScannerForm : Form
                 return;
             }
 
-            var cleanedUrl = CleanUrl(url);
+            var cleanedUrl = VideoUrl.Clean(url);
 
             lock (_candidates)
             {
@@ -386,32 +397,6 @@ internal sealed class ScannerForm : Form
     {
         var match = Regex.Match(url, @"[?&]itag=(\d+)");
         return match.Success ? int.Parse(match.Groups[1].Value) : null;
-    }
-
-    private static string CleanUrl(string url)
-    {
-        var separatorIndex = url.IndexOf('?');
-        if (separatorIndex < 0)
-        {
-            return url;
-        }
-
-        var baseUrl = url[..separatorIndex];
-        var query = url[(separatorIndex + 1)..];
-        var keptParams = new List<string>();
-
-        foreach (var pair in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var name = pair.Split('=', 2)[0];
-            if (name is "range" or "ump")
-            {
-                continue;
-            }
-
-            keptParams.Add(pair);
-        }
-
-        return keptParams.Count > 0 ? $"{baseUrl}?{string.Join('&', keptParams)}" : baseUrl;
     }
 
     /// <summary>

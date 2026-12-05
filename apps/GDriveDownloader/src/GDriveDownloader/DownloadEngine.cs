@@ -86,9 +86,14 @@ internal static class DownloadEngine
             return DownloadEngineResult.Failed("沒有偵測到視訊來源。");
         }
 
-        var bestVideoGroup = videoGroups[0].ToList();
+        // Within a tier, video-only (adaptive) streams go first; a progressive
+        // "含音訊" stream of the same height stays as a fallback source.
+        var bestVideoGroup = videoGroups[0].OrderBy(c => c.Label.Contains("含音訊") ? 1 : 0).ToList();
         var targetHeight = bestVideoGroup[0].Height;
-        var initialAudioCandidates = initialCandidates.Where(c => c.Kind == StreamKind.Audio).ToList();
+        var initialAudioCandidates = initialCandidates
+            .Where(c => c.Kind == StreamKind.Audio)
+            .OrderBy(c => c.MimeType?.StartsWith("audio/mp4", StringComparison.OrdinalIgnoreCase) == true ? 0 : 1)
+            .ToList();
         var hasAudio = initialAudioCandidates.Count > 0;
         onAudioAvailable(hasAudio);
 
@@ -98,21 +103,8 @@ internal static class DownloadEngine
         var videoTempPath = Path.Combine(outputDirectory, $"{safeTitle}.video.tmp");
         var audioTempPath = Path.Combine(outputDirectory, $"{safeTitle}.audio.tmp");
 
-        // Video and audio are independent HTTP streams. Each StreamFetcher drives
-        // one hidden WebView2 window that can only stream a single navigation at a
-        // time, so downloading both concurrently (instead of one after the other)
-        // needs two separate fetchers, not a shared one.
-        using var videoFetcher = new StreamFetcher();
-        await videoFetcher.InitializeAsync();
-
-        using var audioFetcher = hasAudio ? new StreamFetcher() : null;
-        if (audioFetcher != null)
-        {
-            await audioFetcher.InitializeAsync();
-        }
-
         var videoTask = DownloadWithFallbackAsync(
-            videoFetcher,
+            scanner,
             bestVideoGroup,
             videoTempPath,
             "視訊",
@@ -121,9 +113,9 @@ internal static class DownloadEngine
             () => scanner.Candidates.Where(c => c.Kind == StreamKind.Video && c.Height == targetHeight).ToList(),
             token);
 
-        var audioTask = audioFetcher != null
+        var audioTask = hasAudio
             ? DownloadWithFallbackAsync(
-                audioFetcher,
+                scanner,
                 initialAudioCandidates,
                 audioTempPath,
                 "音訊",
@@ -205,7 +197,7 @@ internal static class DownloadEngine
     /// whatever speed it gets.
     /// </summary>
     private static async Task<FetchOutcome> DownloadWithFallbackAsync(
-        StreamFetcher fetcher,
+        ScannerForm scanner,
         List<VideoSourceCandidate> initialCandidates,
         string destinationPath,
         string kindLabel,
@@ -244,7 +236,7 @@ internal static class DownloadEngine
                     }
 
                     log($"{kindLabel}沒有找到較快的來源，改用慢速來源完整下載...");
-                    return await DownloadWithStallRetryAsync(lastCandidate.Url, destinationPath, kindLabel, log, progress, token);
+                    return await DownloadWithStallRetryAsync(scanner, lastCandidate.Url, destinationPath, kindLabel, log, progress, token);
                 }
 
                 try
@@ -267,8 +259,9 @@ internal static class DownloadEngine
             log($"正在下載{kindLabel}來源（{next.Label}）...");
             progress(null, "準備下載...");
 
-            var outcome = await fetcher.DownloadAsync(
+            var outcome = await HttpMediaDownloader.DownloadAsync(
                 next.Url,
+                await scanner.GetCookieHeaderAsync(next.Url),
                 destinationPath,
                 MakeProgressHandler(progress),
                 MinAcceptableBytesPerSecond,
@@ -288,16 +281,12 @@ internal static class DownloadEngine
 
     /// <summary>
     /// Last-resort download of a single already-known-slow URL: tolerates a very
-    /// low but non-zero speed (see <see cref="MinStallBytesPerSecond"/>) instead
-    /// of accepting literally any rate, because disabling the speed check
-    /// entirely (the old behaviour) meant a connection that stalled to 0 B/s was
-    /// never detected - the UI just froze with no progress and no error. Each
-    /// retry uses a brand new <see cref="StreamFetcher"/> (fresh hidden WebView2
-    /// window) instead of re-navigating the one that just stalled, since
-    /// re-requesting the identical URL on a connection that only just aborted
-    /// risks reusing a wedged cache/connection entry.
+    /// low but non-zero speed (see <see cref="MinStallBytesPerSecond"/>) so a
+    /// merely slow source still finishes, while a connection that stalls outright
+    /// is retried instead of freezing the UI with no progress and no error.
     /// </summary>
     private static async Task<FetchOutcome> DownloadWithStallRetryAsync(
+        ScannerForm scanner,
         string url,
         string destinationPath,
         string kindLabel,
@@ -307,11 +296,9 @@ internal static class DownloadEngine
     {
         for (var attempt = 1; attempt <= MaxStallRetries; attempt++)
         {
-            using var retryFetcher = new StreamFetcher();
-            await retryFetcher.InitializeAsync();
-
-            var outcome = await retryFetcher.DownloadAsync(
+            var outcome = await HttpMediaDownloader.DownloadAsync(
                 url,
+                await scanner.GetCookieHeaderAsync(url),
                 destinationPath,
                 MakeProgressHandler(progress),
                 MinStallBytesPerSecond,
