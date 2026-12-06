@@ -53,7 +53,7 @@ internal sealed class MainForm : Form
     };
 
     // ---- Log panel -------------------------------------------------
-    private readonly Panel _logPanel = new() { Dock = DockStyle.Bottom, Height = 190, BackColor = Theme.Surface, Padding = new Padding(16, 8, 16, 8) };
+    private readonly Panel _logPanel = new() { Dock = DockStyle.Bottom, Height = 130, BackColor = Theme.Surface, Padding = new Padding(16, 8, 16, 8) };
     private readonly Label _logSectionLabel = new() { Text = "執行紀錄", AutoSize = true, Left = 16, Top = 6 };
     private readonly TextBox _logBox = new()
     {
@@ -134,13 +134,10 @@ internal sealed class MainForm : Form
         _urlSectionLabel.Font = Theme.SectionFont;
         Theme.StyleTextBox(_urlBox);
         _urlBox.Font = new Font(Theme.FontFamily, 10.5f, FontStyle.Regular);
-        _urlBox.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         Theme.StylePrimaryButton(_enqueueButton);
-        _enqueueButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         Theme.StyleCaption(_hintLabel1);
         Theme.StyleCaption(_hintLabel2);
         Theme.StyleSecondaryButton(_browseButton);
-        _browseButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
 
         _inputPanel.Controls.Add(_urlSectionLabel);
         _inputPanel.Controls.Add(_urlBox);
@@ -221,6 +218,8 @@ internal sealed class MainForm : Form
     private void LayoutInputPanel()
     {
         var right = _inputPanel.ClientSize.Width - 16;
+        _enqueueButton.Left = right - _enqueueButton.Width;
+        _urlBox.Width = Math.Max(120, _enqueueButton.Left - 8 - _urlBox.Left);
         _browseButton.Left = right - _browseButton.Width;
         _hintLabel2.Left = 16;
         _hintLabel2.Top = _hintLabel1.Bottom + 4;
@@ -509,7 +508,8 @@ internal sealed class MainForm : Form
             (fraction, label) => item.Card?.SetVideoProgress(fraction, label),
             (fraction, label) => item.Card?.SetAudioProgress(fraction, label),
             OnAudioAvailable,
-            linkedCts.Token);
+            linkedCts.Token,
+            title => item.Card?.SetTitle(title));
 
         item.Cts = null;
 

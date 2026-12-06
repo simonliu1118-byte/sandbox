@@ -1,5 +1,9 @@
 # Sandbox Governance Changelog
 
+## 1.2.12 — 2026/12/06
+
+- `apps/GDriveDownloader/PROJECT_RULES.md` 第 2 節補充兩條下載規則：(1) 送出下載請求前必須補上 Drive 播放器自帶的未簽章參數（`alr`、`cpn`、`c`、`cver`、`rn`、`rbuf`、`srfvp`），讓 Google 回傳與使用者手動流程相同的文字轉址網址，而不是由原始伺服器以約 2 倍位元率限速供應；(2) 完整下載 6 秒後平均速度低於 1 MB/s 時，改用同一網址的 Range 分段請求從目前位元組接續，已下載部分保留。
+
 ## 1.2.11 — 2026/12/05
 
 - `apps/GDriveDownloader/PROJECT_RULES.md` 第 2、4、5 節改寫下載機制：實際下載固定照使用者的手動流程，對移除 `range`／`ump` 後的 `videoplayback` 網址發出一次普通 HTTP GET 完整下載，並帶上已登入 WebView2 session 的 cookie 與瀏覽器標頭（User-Agent、Referer、Origin）；取消 1.2.10 的 WebView2 原生下載做法（實機測試下載從未開始），並移除先前「不得使用外部 HTTP client」的規則（該規則依據的 403 只發生在缺少瀏覽器標頭時，實測補上標頭即可正常下載）。另固定回應為文字網址時需跳轉（最多 6 次），以及連續 20 秒收不到資料即視為停滯。

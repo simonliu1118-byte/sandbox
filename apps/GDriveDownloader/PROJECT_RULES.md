@@ -21,6 +21,8 @@
 - 上一條的「慢速下載到底」不得完全關閉速度監控（曾經把速度門檻設為 0，結果連線真的中斷／停滯時完全偵測不到，畫面卡住不動也不會報錯）：必須保留一個遠低於一般門檻（50 KB/s）的最低門檻（預設 2 KB/s，暖機期拉長為 20 秒）用來分辨「真的很慢但還在傳輸」與「已經停滯」；只有真正停滯時才重新發出請求重試，重試固定次數（預設 3 次）後仍停滯才視為該次下載失敗。下載中只要連續 20 秒收不到任何資料，即視為連線停滯並中止該次請求，不得無限等待。
 - 下載進度文字一律依數值大小自動切換單位（未滿 1 MB 顯示 KB，達 1 MB 以上顯示 MB，到小數點後一位），不得固定只用 KB 呈現：Google Drive 影片常見數百 MB，純 KB 數字難以閱讀。
 - **實際下載固定照使用者的手動流程：對移除 `range`／`ump` 後的 `videoplayback` 網址發出一次普通的 HTTP GET，完整下載整個檔案並直接串流寫入磁碟（`HttpMediaDownloader`）。** 請求必須帶上已登入 WebView2 session 對該網址的 cookie（`CoreWebView2.CookieManager`），以及與 `BrowserIdentity.DesktopChromeUserAgent` 一致的 User-Agent、`Referer: https://drive.google.com/`、`Origin: https://drive.google.com`，並優先使用 HTTP/2；實測沒有這些標頭時 Google 回應 HTTP 403，帶上後回應 200 並取得完整檔案。
+- playback API 給的是播放器請求「之前」的原始網址；使用者從 DevTools 複製的則是播放器實際送出的請求。送出前必須補上播放器本身會加的未簽章參數（`alr=yes`、隨機 16 字元 `cpn`、`c=WEB_EMBEDDED_PLAYER`、`cver`、`rn`、`rbuf=0`、`srfvp=1`，見 `VideoUrl.AsPlayerRequest`）：實測補上後 Google 會改回傳文字轉址網址（使用者手動流程第 5 步，轉址後的網址帶 `cms_redirect=yes`，通常是較近的快取伺服器）；不補則直接由原始伺服器供應，使用者實機量到被限速在約 2 倍影片位元率（2 小時影片的視訊 106 KB/s、音訊 30 KB/s）。
+- 完整下載開始 6 秒後若平均速度低於 1 MB/s，必須在同一個網址上改用 `Range` 分段請求（每段 8 MB）從目前位元組接續下載，已寫入磁碟的部分保留，不得重新開始；實測同一網址的分段請求不受上述限速影響。分段模式下仍套用一般的慢速門檻判斷是否換來源。
 - 不得再用 CDP `Fetch.takeResponseBodyAsStream` + `IO.read` 讀取回應寫檔，也不得用 WebView2 導覽／`DownloadStarting` 之類的方式讓內嵌瀏覽器「代為下載」：這兩種都不是使用者的手動流程，實機測試分別出現「卡在固定位元組數」與「下載從未開始」。
 - 回應若不是影音、而是文字／JSON 或極小的非媒體內容（使用者手動流程的第 5 步：回應是一段可再連過去的網址），必須從內容中取出下一個網址（還原 `&amp;`、`&`），若為 `videoplayback` 網址一樣只移除 `range`／`ump`，再重新請求，最多轉換 6 次。
 - 候選來源網址只需移除 `range` 與 `ump` 這兩個查詢參數即可取得完整串流網址；其餘參數（含 `rn`、`rbuf` 等）維持原樣，不得額外增刪。

@@ -1,7 +1,39 @@
+using System.Security.Cryptography;
+
 namespace GDriveDownloader;
 
 internal static class VideoUrl
 {
+    private const string PlayerClientVersion = "1.20261201.11.00";
+    private const string CpnAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+    /// <summary>
+    /// Turns a playback-API videoplayback URL into the request the Drive player
+    /// itself sends (the URL the user copies from DevTools). With these unsigned
+    /// player parameters Google answers with a short text body holding a
+    /// redirected URL (cms_redirect, often a nearby cache server); without them it
+    /// serves from the origin server, which paced downloads to ~2x the bitrate.
+    /// </summary>
+    public static string AsPlayerRequest(string url)
+    {
+        if (!url.Contains("videoplayback", StringComparison.OrdinalIgnoreCase) ||
+            url.Contains("&alr=", StringComparison.Ordinal))
+        {
+            return url;
+        }
+
+        var cpn = string.Create(16, 0, (span, _) =>
+        {
+            for (var i = 0; i < span.Length; i++)
+            {
+                span[i] = CpnAlphabet[RandomNumberGenerator.GetInt32(CpnAlphabet.Length)];
+            }
+        });
+
+        var separator = url.Contains('?') ? "&" : "?";
+        return $"{url}{separator}alr=yes&cpn={cpn}&c=WEB_EMBEDDED_PLAYER&cver={PlayerClientVersion}&rn=1&rbuf=0&srfvp=1";
+    }
+
     /// <summary>
     /// Strips only the "range" and "ump" query parameters (the user's manual
     /// step); every other parameter, including rn/rbuf, is kept verbatim.

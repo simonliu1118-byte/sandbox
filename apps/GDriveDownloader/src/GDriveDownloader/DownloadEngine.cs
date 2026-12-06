@@ -42,7 +42,8 @@ internal static class DownloadEngine
         Action<double?, string> onVideoProgress,
         Action<double?, string> onAudioProgress,
         Action<bool> onAudioAvailable,
-        CancellationToken token)
+        CancellationToken token,
+        Action<string>? onTitle = null)
     {
         var fileId = ExtractFileId(driveUrl);
         if (fileId is null)
@@ -69,6 +70,7 @@ internal static class DownloadEngine
 
         var initialCandidates = scanner.Candidates.ToList();
         var title = string.IsNullOrWhiteSpace(scanner.VideoTitle) ? fileId : scanner.VideoTitle!;
+        onTitle?.Invoke(title);
 
         if (initialCandidates.Count == 0)
         {
@@ -266,7 +268,8 @@ internal static class DownloadEngine
                 MakeProgressHandler(progress),
                 MinAcceptableBytesPerSecond,
                 WarmupBeforeSpeedCheck,
-                token);
+                token,
+                message => log($"{kindLabel}{message}"));
 
             if (outcome.Result == FetchResult.Success || token.IsCancellationRequested)
             {
@@ -303,7 +306,8 @@ internal static class DownloadEngine
                 MakeProgressHandler(progress),
                 MinStallBytesPerSecond,
                 StallWarmup,
-                token);
+                token,
+                message => log($"{kindLabel}{message}"));
 
             if (outcome.Result != FetchResult.SlowAborted || token.IsCancellationRequested)
             {

@@ -24,15 +24,24 @@ internal sealed class FetchOutcome
 }
 
 /// <summary>
-/// Downloads a videoplayback URL the same way the user does it by hand: one plain
-/// HTTP GET for the whole file (range/ump already stripped), sent with the
-/// logged-in session's cookies and the same browser headers, streamed straight to
-/// disk. Without the cookies/Referer/Origin Google answers 403.
+/// Downloads a videoplayback URL the way the user does it by hand: one plain HTTP
+/// GET for the whole file (range/ump stripped, text "next URL" bodies followed),
+/// with the logged-in session's cookies and browser headers, streamed to disk.
+///
+/// Google may pace such a whole-file request at about twice the stream's bitrate
+/// (seen on the user's machine: 106 KB/s video, 30 KB/s audio for a 2-hour file),
+/// while Range requests on the same URL are served at full speed. So if the
+/// whole-file request is slow after a short probe, the download continues from
+/// the current offset with Range requests on the same URL, keeping what is
+/// already on disk.
 /// </summary>
 internal static class HttpMediaDownloader
 {
     private const int MaxUrlHops = 6;
     private const int BufferSize = 256 * 1024;
+    private const long RangeChunkSize = 8L * 1024 * 1024;
+    private const int FullModeMinBytesPerSecond = 1024 * 1024;
+    private static readonly TimeSpan FullModeProbe = TimeSpan.FromSeconds(6);
     private static readonly TimeSpan StartupTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan SpeedWindow = TimeSpan.FromSeconds(5);
@@ -56,62 +65,250 @@ internal static class HttpMediaDownloader
         Action<long, double, long?>? onProgress,
         int minAcceptableBytesPerSecond,
         TimeSpan warmupBeforeSpeedCheck,
-        CancellationToken token)
+        CancellationToken token,
+        Action<string>? log = null)
     {
+        url = VideoUrl.AsPlayerRequest(url);
         for (var hop = 0; hop < MaxUrlHops; hop++)
         {
-            using var request = BuildRequest(url, cookieHeader);
-            using var startupCts = CancellationTokenSource.CreateLinkedTokenSource(token);
-            startupCts.CancelAfter(StartupTimeout);
-
-            HttpResponseMessage response;
-            try
+            var (response, failure) = await SendAsync(url, cookieHeader, rangeStart: null, rangeEnd: null, token);
+            if (failure != null)
             {
-                response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, startupCts.Token);
-            }
-            catch (OperationCanceledException) when (token.IsCancellationRequested)
-            {
-                return new FetchOutcome { Result = FetchResult.Cancelled };
-            }
-            catch (OperationCanceledException)
-            {
-                return new FetchOutcome { Result = FetchResult.Timeout, ErrorMessage = "等待回應逾時" };
-            }
-            catch (HttpRequestException ex)
-            {
-                return new FetchOutcome { Result = FetchResult.HttpError, ErrorMessage = ex.Message };
+                return failure;
             }
 
             using (response)
             {
-                if (!response.IsSuccessStatusCode)
-                {
-                    return new FetchOutcome { Result = FetchResult.HttpError, ErrorMessage = $"HTTP {(int)response.StatusCode}" };
-                }
-
-                var mediaType = response.Content.Headers.ContentType?.MediaType ?? string.Empty;
+                var mediaType = response!.Content.Headers.ContentType?.MediaType ?? string.Empty;
                 var contentLength = response.Content.Headers.ContentLength;
 
-                // Manual step 5: sometimes the response is not the media but a short
-                // text body containing the real download URL; follow it.
+                // Manual step 5: the response may be a short text body holding the
+                // real download URL instead of the media itself; follow it.
                 if (IsTextResponse(mediaType, contentLength))
                 {
-                    var body = await response.Content.ReadAsStringAsync(token);
-                    var next = ExtractNextUrl(body);
+                    var next = ExtractNextUrl(await response.Content.ReadAsStringAsync(token));
                     if (next is null)
                     {
                         return new FetchOutcome { Result = FetchResult.HttpError, ErrorMessage = "伺服器回傳文字，但找不到下一個下載網址" };
                     }
 
+                    log?.Invoke($"伺服器回傳轉址網址（{new Uri(next).Host}），跟著轉過去...");
                     url = next;
                     continue;
                 }
 
-                return await PumpAsync(response, destinationPath, onProgress, contentLength, minAcceptableBytesPerSecond, warmupBeforeSpeedCheck, token);
+                var finalUrl = response.RequestMessage?.RequestUri?.AbsoluteUri ?? url;
+                return await DownloadMediaAsync(response, finalUrl, cookieHeader, destinationPath, onProgress, contentLength,
+                    minAcceptableBytesPerSecond, warmupBeforeSpeedCheck, token, log);
             }
         }
 
         return new FetchOutcome { Result = FetchResult.HttpError, ErrorMessage = "下載網址轉換次數過多" };
+    }
+
+    private static async Task<FetchOutcome> DownloadMediaAsync(
+        HttpResponseMessage fullResponse,
+        string url,
+        string cookieHeader,
+        string destinationPath,
+        Action<long, double, long?>? onProgress,
+        long? contentLength,
+        int minAcceptableBytesPerSecond,
+        TimeSpan warmupBeforeSpeedCheck,
+        CancellationToken token,
+        Action<string>? log)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        var progress = new ProgressReporter(onProgress, stopwatch, contentLength);
+        var monitor = new SpeedMonitor(minAcceptableBytesPerSecond, warmupBeforeSpeedCheck);
+        var canSwitchToRange = contentLength is > 0;
+        long total = 0;
+
+        await using var file = new FileStream(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None, BufferSize, useAsync: true);
+
+        // Phase 1: the user's manual way, one request for the whole file.
+        await using (var source = await fullResponse.Content.ReadAsStreamAsync(token))
+        {
+            var buffer = new byte[BufferSize];
+            while (true)
+            {
+                var (read, failure) = await ReadAsync(source, buffer, token, total);
+                if (failure != null)
+                {
+                    if (failure.Result == FetchResult.SlowAborted && canSwitchToRange)
+                    {
+                        log?.Invoke("完整下載連線停滯，改用分段下載...");
+                        break;
+                    }
+
+                    return failure;
+                }
+
+                if (read == 0)
+                {
+                    progress.Report(total, force: true);
+                    return Complete(total, contentLength);
+                }
+
+                await file.WriteAsync(buffer.AsMemory(0, read), token);
+                total += read;
+                progress.Report(total);
+
+                if (canSwitchToRange && stopwatch.Elapsed >= FullModeProbe)
+                {
+                    var fullSpeed = total / stopwatch.Elapsed.TotalSeconds;
+                    if (fullSpeed < FullModeMinBytesPerSecond && total < contentLength!.Value)
+                    {
+                        log?.Invoke($"完整下載約 {fullSpeed / 1024:0} KB/s，改用分段下載（已下載部分保留）...");
+                        break;
+                    }
+
+                    canSwitchToRange = false;
+                    log?.Invoke($"完整下載速度約 {fullSpeed / 1024:0} KB/s，維持完整下載。");
+                }
+
+                if (!canSwitchToRange && monitor.IsTooSlow(stopwatch.Elapsed, total))
+                {
+                    return new FetchOutcome { Result = FetchResult.SlowAborted, BytesWritten = total };
+                }
+            }
+        }
+
+        // Phase 2: Range requests on the same URL, continuing from the current offset.
+        var rangeStartedAt = stopwatch.Elapsed;
+        var rangeStartBytes = total;
+        var reportedRangeSpeed = false;
+        monitor.Restart(stopwatch.Elapsed, total);
+
+        while (total < contentLength!.Value)
+        {
+            var end = Math.Min(total + RangeChunkSize, contentLength.Value) - 1;
+            var (response, failure) = await SendAsync(url, cookieHeader, total, end, token);
+            if (failure != null)
+            {
+                return new FetchOutcome { Result = failure.Result, ErrorMessage = failure.ErrorMessage, BytesWritten = total };
+            }
+
+            using (response)
+            {
+                if (response!.StatusCode != HttpStatusCode.PartialContent)
+                {
+                    return new FetchOutcome { Result = FetchResult.HttpError, ErrorMessage = $"分段下載回應 HTTP {(int)response.StatusCode}", BytesWritten = total };
+                }
+
+                await using var source = await response.Content.ReadAsStreamAsync(token);
+                var buffer = new byte[BufferSize];
+                while (true)
+                {
+                    var (read, readFailure) = await ReadAsync(source, buffer, token, total);
+                    if (readFailure != null)
+                    {
+                        return readFailure;
+                    }
+
+                    if (read == 0)
+                    {
+                        break;
+                    }
+
+                    await file.WriteAsync(buffer.AsMemory(0, read), token);
+                    total += read;
+                    progress.Report(total);
+
+                    if (monitor.IsTooSlow(stopwatch.Elapsed, total))
+                    {
+                        return new FetchOutcome { Result = FetchResult.SlowAborted, BytesWritten = total };
+                    }
+                }
+            }
+
+            if (!reportedRangeSpeed && stopwatch.Elapsed - rangeStartedAt >= FullModeProbe)
+            {
+                reportedRangeSpeed = true;
+                var rangeSpeed = (total - rangeStartBytes) / (stopwatch.Elapsed - rangeStartedAt).TotalSeconds;
+                log?.Invoke($"分段下載速度約 {rangeSpeed / 1024:0} KB/s。");
+            }
+
+            if (total <= end)
+            {
+                return new FetchOutcome { Result = FetchResult.HttpError, ErrorMessage = $"分段回應不完整：{total}/{end + 1}", BytesWritten = total };
+            }
+        }
+
+        progress.Report(total, force: true);
+        return Complete(total, contentLength);
+    }
+
+    private static FetchOutcome Complete(long total, long? contentLength)
+    {
+        if (contentLength is > 0 && total < contentLength.Value)
+        {
+            return new FetchOutcome { Result = FetchResult.HttpError, ErrorMessage = $"檔案不完整：{total}/{contentLength.Value}", BytesWritten = total };
+        }
+
+        return new FetchOutcome { Result = FetchResult.Success, BytesWritten = total };
+    }
+
+    private static async Task<(HttpResponseMessage? Response, FetchOutcome? Failure)> SendAsync(
+        string url, string cookieHeader, long? rangeStart, long? rangeEnd, CancellationToken token)
+    {
+        using var request = BuildRequest(url, cookieHeader);
+        if (rangeStart.HasValue)
+        {
+            request.Headers.Range = new RangeHeaderValue(rangeStart, rangeEnd);
+        }
+
+        using var startupCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        startupCts.CancelAfter(StartupTimeout);
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, startupCts.Token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return (null, new FetchOutcome { Result = FetchResult.Cancelled });
+        }
+        catch (OperationCanceledException)
+        {
+            return (null, new FetchOutcome { Result = FetchResult.Timeout, ErrorMessage = "等待回應逾時" });
+        }
+        catch (HttpRequestException ex)
+        {
+            return (null, new FetchOutcome { Result = FetchResult.HttpError, ErrorMessage = ex.Message });
+        }
+
+        if (!response.IsSuccessStatusCode)
+        {
+            var status = (int)response.StatusCode;
+            response.Dispose();
+            return (null, new FetchOutcome { Result = FetchResult.HttpError, ErrorMessage = $"HTTP {status}" });
+        }
+
+        return (response, null);
+    }
+
+    private static async Task<(int Read, FetchOutcome? Failure)> ReadAsync(Stream source, byte[] buffer, CancellationToken token, long total)
+    {
+        using var readCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        readCts.CancelAfter(StallTimeout);
+        try
+        {
+            return (await source.ReadAsync(buffer, readCts.Token), null);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return (0, new FetchOutcome { Result = FetchResult.Cancelled, BytesWritten = total });
+        }
+        catch (OperationCanceledException)
+        {
+            return (0, new FetchOutcome { Result = FetchResult.SlowAborted, ErrorMessage = "連線停滯", BytesWritten = total });
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException)
+        {
+            return (0, new FetchOutcome { Result = FetchResult.HttpError, ErrorMessage = ex.Message, BytesWritten = total });
+        }
     }
 
     private static HttpRequestMessage BuildRequest(string url, string cookieHeader)
@@ -151,108 +348,96 @@ internal static class HttpMediaDownloader
     {
         var normalized = body.Replace("&amp;", "&").Replace("\\u0026", "&");
         var match = Regex.Match(normalized, @"https?://[^\s""'<>]+");
-        if (!match.Success || !Uri.TryCreate(match.Value, UriKind.Absolute, out var uri))
+        if (!match.Success || !Uri.IsWellFormedUriString(match.Value, UriKind.Absolute))
         {
             return null;
         }
 
-        var next = uri.ToString();
+        // Keep the URL text exactly as sent (no Uri round-trip): signed query
+        // values such as xpc=...%3D%3D must not be re-encoded or decoded.
+        var next = match.Value;
         return next.Contains("videoplayback", StringComparison.OrdinalIgnoreCase) ? VideoUrl.Clean(next) : next;
     }
 
-    private static async Task<FetchOutcome> PumpAsync(
-        HttpResponseMessage response,
-        string destinationPath,
-        Action<long, double, long?>? onProgress,
-        long? contentLength,
-        int minAcceptableBytesPerSecond,
-        TimeSpan warmupBeforeSpeedCheck,
-        CancellationToken token)
+    private sealed class ProgressReporter
     {
-        long total = 0;
-        var stopwatch = Stopwatch.StartNew();
-        var lastProgress = -ProgressInterval;
-        var checkpointStarted = false;
-        var checkpointBytes = 0L;
-        var checkpointTime = TimeSpan.Zero;
-        var buffer = new byte[BufferSize];
+        private readonly Action<long, double, long?>? _onProgress;
+        private readonly Stopwatch _stopwatch;
+        private readonly long? _total;
+        private TimeSpan _last = -ProgressInterval;
 
-        await using var source = await response.Content.ReadAsStreamAsync(token);
-        await using var file = new FileStream(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None, BufferSize, useAsync: true);
-
-        while (true)
+        public ProgressReporter(Action<long, double, long?>? onProgress, Stopwatch stopwatch, long? total)
         {
-            int read;
-            using (var readCts = CancellationTokenSource.CreateLinkedTokenSource(token))
-            {
-                readCts.CancelAfter(StallTimeout);
-                try
-                {
-                    read = await source.ReadAsync(buffer, readCts.Token);
-                }
-                catch (OperationCanceledException) when (token.IsCancellationRequested)
-                {
-                    return new FetchOutcome { Result = FetchResult.Cancelled, BytesWritten = total };
-                }
-                catch (OperationCanceledException)
-                {
-                    return new FetchOutcome { Result = FetchResult.SlowAborted, ErrorMessage = "連線停滯", BytesWritten = total };
-                }
-                catch (IOException ex)
-                {
-                    return new FetchOutcome { Result = FetchResult.HttpError, ErrorMessage = ex.Message, BytesWritten = total };
-                }
-            }
-
-            if (read == 0)
-            {
-                break;
-            }
-
-            await file.WriteAsync(buffer.AsMemory(0, read), token);
-            total += read;
-
-            var now = stopwatch.Elapsed;
-            if (now - lastProgress >= ProgressInterval)
-            {
-                lastProgress = now;
-                onProgress?.Invoke(total, now.TotalSeconds, contentLength);
-            }
-
-            if (minAcceptableBytesPerSecond <= 0)
-            {
-                continue;
-            }
-
-            if (!checkpointStarted)
-            {
-                if (now >= warmupBeforeSpeedCheck)
-                {
-                    checkpointStarted = true;
-                    checkpointBytes = total;
-                    checkpointTime = now;
-                }
-            }
-            else if (now - checkpointTime >= SpeedWindow)
-            {
-                var bytesPerSecond = (total - checkpointBytes) / (now - checkpointTime).TotalSeconds;
-                if (bytesPerSecond < minAcceptableBytesPerSecond)
-                {
-                    return new FetchOutcome { Result = FetchResult.SlowAborted, BytesWritten = total };
-                }
-
-                checkpointBytes = total;
-                checkpointTime = now;
-            }
+            _onProgress = onProgress;
+            _stopwatch = stopwatch;
+            _total = total;
         }
 
-        onProgress?.Invoke(total, stopwatch.Elapsed.TotalSeconds, contentLength);
-
-        if (contentLength is > 0 && total < contentLength.Value)
+        public void Report(long bytes, bool force = false)
         {
-            return new FetchOutcome { Result = FetchResult.HttpError, ErrorMessage = $"檔案不完整：{total}/{contentLength.Value}", BytesWritten = total };
+            var now = _stopwatch.Elapsed;
+            if (!force && now - _last < ProgressInterval)
+            {
+                return;
+            }
+
+            _last = now;
+            _onProgress?.Invoke(bytes, now.TotalSeconds, _total);
+        }
+    }
+
+    /// <summary>Flags a source whose speed over a rolling window falls below the floor.</summary>
+    private sealed class SpeedMonitor
+    {
+        private readonly int _minBytesPerSecond;
+        private readonly TimeSpan _warmup;
+        private TimeSpan _origin;
+        private bool _started;
+        private long _checkpointBytes;
+        private TimeSpan _checkpointTime;
+
+        public SpeedMonitor(int minBytesPerSecond, TimeSpan warmup)
+        {
+            _minBytesPerSecond = minBytesPerSecond;
+            _warmup = warmup;
         }
 
-        return new FetchOutcome { Result = FetchResult.Success, BytesWritten = total };
+        public void Restart(TimeSpan now, long bytes)
+        {
+            _origin = now;
+            _started = false;
+            _checkpointBytes = bytes;
+            _checkpointTime = now;
+        }
+
+        public bool IsTooSlow(TimeSpan now, long bytes)
+        {
+            if (_minBytesPerSecond <= 0)
+            {
+                return false;
+            }
+
+            if (!_started)
+            {
+                if (now - _origin >= _warmup)
+                {
+                    _started = true;
+                    _checkpointBytes = bytes;
+                    _checkpointTime = now;
+                }
+
+                return false;
+            }
+
+            if (now - _checkpointTime < SpeedWindow)
+            {
+                return false;
+            }
+
+            var bytesPerSecond = (bytes - _checkpointBytes) / (now - _checkpointTime).TotalSeconds;
+            _checkpointBytes = bytes;
+            _checkpointTime = now;
+            return bytesPerSecond < _minBytesPerSecond;
+        }
     }
 }

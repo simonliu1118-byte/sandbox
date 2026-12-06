@@ -2,9 +2,8 @@ namespace GDriveDownloader;
 
 /// <summary>
 /// One row in the task list: a self-contained card showing a single queue item's
-/// URL, overall status, and independent video/audio progress bars, with its own
-/// stop/remove button. Replaces the old flat ListView rows (which had no room for
-/// per-stream progress or a per-item stop action).
+/// title, overall status, and independent video/audio progress bars, with its own
+/// stop/remove button.
 /// </summary>
 internal sealed class TaskCard : Panel
 {
@@ -12,54 +11,55 @@ internal sealed class TaskCard : Panel
 
     public event EventHandler? StopRequested;
 
-    private readonly Label _urlLabel = new() { AutoSize = false, Left = 12, Top = 10, Height = 18 };
-    private readonly Label _statusBadge = new() { AutoSize = false, Width = 78, Height = 22, Top = 9 };
-    private readonly Button _stopButton = new() { Width = 64, Height = 24, Top = 8 };
+    private readonly Label _titleLabel = new() { AutoSize = false, AutoEllipsis = true, Left = 14, Top = 12, Height = 20 };
+    private readonly Label _statusBadge = new() { AutoSize = false, Width = 78, Height = 24, Top = 10 };
+    private readonly Button _stopButton = new() { Width = 64, Height = 28, Top = 8 };
 
-    private readonly Label _videoKindLabel = new() { Text = "視訊", AutoSize = true, Left = 12, Top = 42 };
-    private readonly ProgressBar _videoBar = new() { Left = 50, Top = 40, Height = 16, Minimum = 0, Maximum = 1000 };
-    private readonly Label _videoStatusLabel = new() { AutoSize = false, Left = 50, Top = 58, Height = 16 };
+    private readonly Label _videoKindLabel = new() { Text = "視訊", AutoSize = true, Left = 14, Top = 46 };
+    private readonly FlatProgressBar _videoBar = new() { Left = 56, Top = 51, Height = 8 };
+    private readonly Label _videoStatusLabel = new() { AutoSize = false, AutoEllipsis = true, Left = 56, Top = 62, Height = 16 };
 
-    private readonly Label _audioKindLabel = new() { Text = "音訊", AutoSize = true, Left = 12, Top = 80 };
-    private readonly ProgressBar _audioBar = new() { Left = 50, Top = 78, Height = 16, Minimum = 0, Maximum = 1000 };
-    private readonly Label _audioStatusLabel = new() { AutoSize = false, Left = 50, Top = 96, Height = 16 };
+    private readonly Label _audioKindLabel = new() { Text = "音訊", AutoSize = true, Left = 14, Top = 84 };
+    private readonly FlatProgressBar _audioBar = new() { Left = 56, Top = 89, Height = 8 };
+    private readonly Label _audioStatusLabel = new() { AutoSize = false, AutoEllipsis = true, Left = 56, Top = 100, Height = 16 };
 
     public TaskCard(QueueItem item)
     {
         Item = item;
 
-        Height = 118;
-        Margin = new Padding(0, 0, 0, 8);
+        Height = 126;
+        Margin = new Padding(0, 0, 0, 10);
         BackColor = Theme.Surface;
-        BorderStyle = BorderStyle.FixedSingle;
+        Paint += (_, e) =>
+        {
+            using var pen = new Pen(Theme.Border);
+            e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+        };
 
-        Theme.StyleLabel(_urlLabel);
-        _urlLabel.Font = Theme.SectionFont;
-        _urlLabel.Text = ShortenUrl(item.Url);
-        _urlLabel.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+        Theme.StyleLabel(_titleLabel);
+        _titleLabel.Font = Theme.SectionFont;
+        _titleLabel.Text = item.Url;
 
         Theme.StylePill(_statusBadge, active: false);
         _statusBadge.Text = "等待中";
-        _statusBadge.Anchor = AnchorStyles.Top | AnchorStyles.Right;
 
-        Theme.StyleDangerButton(_stopButton);
+        Theme.StyleSecondaryButton(_stopButton);
         _stopButton.Text = "移除";
-        _stopButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         _stopButton.Click += (_, _) => StopRequested?.Invoke(this, EventArgs.Empty);
 
-        Theme.StyleCaption(_videoKindLabel);
-        Theme.StyleCaption(_videoStatusLabel);
-        _videoStatusLabel.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-        _videoBar.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+        foreach (var label in new[] { _videoKindLabel, _audioKindLabel, _videoStatusLabel, _audioStatusLabel })
+        {
+            Theme.StyleCaption(label);
+        }
 
-        Theme.StyleCaption(_audioKindLabel);
-        Theme.StyleCaption(_audioStatusLabel);
-        _audioStatusLabel.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-        _audioBar.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+        _videoStatusLabel.Text = "等待開始";
+        _audioStatusLabel.Text = "等待開始";
+        _videoBar.Fraction = 0;
+        _audioBar.Fraction = 0;
 
         Controls.AddRange(new Control[]
         {
-            _urlLabel, _statusBadge, _stopButton,
+            _titleLabel, _statusBadge, _stopButton,
             _videoKindLabel, _videoBar, _videoStatusLabel,
             _audioKindLabel, _audioBar, _audioStatusLabel,
         });
@@ -73,22 +73,24 @@ internal sealed class TaskCard : Panel
         Width = width;
     }
 
-    private void LayoutRight()
+    public void SetTitle(string title)
     {
-        var right = ClientSize.Width - 12;
-        _stopButton.Left = right - _stopButton.Width;
-        _statusBadge.Left = _stopButton.Left - 8 - _statusBadge.Width;
-        _urlLabel.Width = Math.Max(40, _statusBadge.Left - 8 - _urlLabel.Left);
-
-        _videoBar.Width = Math.Max(40, right - _videoBar.Left);
-        _videoStatusLabel.Width = Math.Max(40, right - _videoStatusLabel.Left);
-        _audioBar.Width = Math.Max(40, right - _audioBar.Left);
-        _audioStatusLabel.Width = Math.Max(40, right - _audioStatusLabel.Left);
+        _titleLabel.Text = title;
     }
 
-    private static string ShortenUrl(string url)
+    private void LayoutRight()
     {
-        return url.Length > 76 ? url[..40] + "..." + url[^30..] : url;
+        var right = ClientSize.Width - 14;
+        _stopButton.Left = right - _stopButton.Width;
+        _statusBadge.Left = _stopButton.Left - 8 - _statusBadge.Width;
+        _titleLabel.Width = Math.Max(40, _statusBadge.Left - 12 - _titleLabel.Left);
+
+        foreach (Control c in new Control[] { _videoBar, _videoStatusLabel, _audioBar, _audioStatusLabel })
+        {
+            c.Width = Math.Max(40, right - c.Left);
+        }
+
+        Invalidate();
     }
 
     public void SetStatus(QueueStatus status, string message)
@@ -105,50 +107,51 @@ internal sealed class TaskCard : Panel
 
         _statusBadge.Text = text;
         Theme.StylePill(_statusBadge, active);
-        _stopButton.Text = status == QueueStatus.Downloading ? "停止" : "移除";
 
-        if (status is QueueStatus.Completed or QueueStatus.Failed or QueueStatus.Cancelled)
+        if (status == QueueStatus.Downloading)
         {
-            _videoBar.Style = ProgressBarStyle.Continuous;
-            _audioBar.Style = ProgressBarStyle.Continuous;
+            Theme.StyleDangerButton(_stopButton);
+            _stopButton.Text = "停止";
+        }
+        else
+        {
+            Theme.StyleSecondaryButton(_stopButton);
+            _stopButton.Text = "移除";
         }
 
-        if (status is QueueStatus.Failed or QueueStatus.Cancelled)
+        if (status == QueueStatus.Completed)
         {
+            _videoBar.Fraction = 1;
+            _videoStatusLabel.Text = message;
+            if (_audioStatusLabel.Text != "無音訊來源")
+            {
+                _audioBar.Fraction = 1;
+                _audioStatusLabel.Text = "已合併";
+            }
+        }
+        else if (status is QueueStatus.Failed or QueueStatus.Cancelled)
+        {
+            _videoBar.StopAnimation();
+            _audioBar.StopAnimation();
             _videoStatusLabel.Text = message;
         }
     }
 
     public void SetVideoProgress(double? fraction, string label)
     {
-        SetBarProgress(_videoBar, fraction);
+        _videoBar.Fraction = fraction;
         _videoStatusLabel.Text = label;
     }
 
     public void SetAudioProgress(double? fraction, string label)
     {
-        SetBarProgress(_audioBar, fraction);
+        _audioBar.Fraction = fraction;
         _audioStatusLabel.Text = label;
     }
 
     public void SetAudioUnavailable()
     {
-        _audioBar.Style = ProgressBarStyle.Continuous;
-        _audioBar.Value = 0;
+        _audioBar.Fraction = 0;
         _audioStatusLabel.Text = "無音訊來源";
-    }
-
-    private static void SetBarProgress(ProgressBar bar, double? fraction)
-    {
-        if (fraction is double f)
-        {
-            bar.Style = ProgressBarStyle.Continuous;
-            bar.Value = Math.Clamp((int)(f * bar.Maximum), bar.Minimum, bar.Maximum);
-        }
-        else
-        {
-            bar.Style = ProgressBarStyle.Marquee;
-            bar.MarqueeAnimationSpeed = 30;
-        }
     }
 }
