@@ -1,5 +1,9 @@
 # Sandbox Governance Changelog
 
+## 1.2.13 — 2026/12/06
+
+- `apps/GDriveDownloader/PROJECT_RULES.md` 新增兩條規則：(1) 呼叫 ffmpeg 合併時必須持續讀取被轉向的輸出並以 `-nostdin -loglevel error` 執行，避免管線緩衝區填滿造成永久阻塞（實機曾卡在「正在合併」），合併失敗時保留視訊與音訊檔；(2) 應用程式圖示以 `assets/GDriveDownloader.svg` 為唯一來源（已經使用者目視確認），由 CI 產生多尺寸 ICO 並嵌入 exe，CI 須驗證 ICO entries 與最終 exe 的圖示。
+
 ## 1.2.12 — 2026/12/06
 
 - `apps/GDriveDownloader/PROJECT_RULES.md` 第 2 節補充兩條下載規則：(1) 送出下載請求前必須補上 Drive 播放器自帶的未簽章參數（`alr`、`cpn`、`c`、`cver`、`rn`、`rbuf`、`srfvp`），讓 Google 回傳與使用者手動流程相同的文字轉址網址，而不是由原始伺服器以約 2 倍位元率限速供應；(2) 完整下載 6 秒後平均速度低於 1 MB/s 時，改用同一網址的 Range 分段請求從目前位元組接續，已下載部分保留。

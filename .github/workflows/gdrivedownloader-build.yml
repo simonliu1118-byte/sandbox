@@ -5,6 +5,7 @@ on:
     types: [opened, synchronize, reopened]
     paths:
       - 'apps/GDriveDownloader/src/**'
+      - 'apps/GDriveDownloader/assets/**'
       - 'apps/GDriveDownloader/VERSION'
       - 'apps/GDriveDownloader/BUILD'
       - '.github/workflows/gdrivedownloader-build.yml'
@@ -45,6 +46,21 @@ jobs:
             "slug=V$version-Build$build" >> $env:GITHUB_OUTPUT
           }
 
+      - name: Generate application icon
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $svg = 'apps/GDriveDownloader/assets/GDriveDownloader.svg'
+          $ico = 'apps/GDriveDownloader/src/GDriveDownloader/GDriveDownloader.ico'
+          Get-FileHash $svg -Algorithm SHA256
+          & magick -background none $svg -define 'icon:auto-resize=256,128,64,48,32,24,16' $ico
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $ico)) { throw 'GDriveDownloader.ico generation failed.' }
+          $sizes = (& magick identify -format '%w ' $ico).Trim() -split ' ' | Sort-Object { [int]$_ } -Descending
+          Write-Host "ICO entries: $($sizes -join ', ')"
+          foreach ($expected in 256, 128, 64, 48, 32, 24, 16) {
+            if ($sizes -notcontains "$expected") { throw "GDriveDownloader.ico is missing the ${expected}px entry." }
+          }
+          Get-FileHash $ico -Algorithm SHA256
+
       - name: Restore
         run: dotnet restore apps/GDriveDownloader/src/GDriveDownloader/GDriveDownloader.csproj
 
@@ -60,6 +76,28 @@ jobs:
             -p:PublishSingleFile=true `
             --no-restore `
             -o publish/GDriveDownloader
+
+      - name: Verify icon embedded in the published exe
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Drawing
+          $exe = (Resolve-Path 'publish/GDriveDownloader/GDriveDownloader.exe').Path
+          $ico = (Resolve-Path 'apps/GDriveDownloader/src/GDriveDownloader/GDriveDownloader.ico').Path
+          $fromExe = [System.Drawing.Icon]::ExtractAssociatedIcon($exe).ToBitmap()
+          $fromIco = (New-Object System.Drawing.Icon($ico, $fromExe.Width, $fromExe.Height)).ToBitmap()
+          # Tolerate small resampling differences from shell extraction; the default
+          # exe icon would differ on most pixels.
+          $diff = 0
+          for ($x = 0; $x -lt $fromExe.Width; $x++) {
+            for ($y = 0; $y -lt $fromExe.Height; $y++) {
+              $a = $fromExe.GetPixel($x, $y); $b = $fromIco.GetPixel($x, $y)
+              $delta = [Math]::Max([Math]::Max([Math]::Abs($a.R - $b.R), [Math]::Abs($a.G - $b.G)), [Math]::Max([Math]::Abs($a.B - $b.B), [Math]::Abs($a.A - $b.A)))
+              if ($delta -gt 24) { $diff++ }
+            }
+          }
+          $ratio = $diff / ($fromExe.Width * $fromExe.Height)
+          Write-Host ("Exe icon {0}x{1}, pixels differing from generated ICO: {2} ({3:P1})" -f $fromExe.Width, $fromExe.Height, $diff, $ratio)
+          if ($ratio -gt 0.05) { throw 'The published exe does not carry the generated application icon.' }
 
       - name: Bundle ffmpeg
         run: |

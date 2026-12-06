@@ -46,6 +46,7 @@
 ## 5. 第三方工具依賴
 
 - `ffmpeg.exe`（僅用於將分開下載的視訊／音訊合併為單一 mp4）由 CI 在 Windows runner 上下載並與 `GDriveDownloader.exe` 一起放進正式發行 ZIP，使用者不需另外等待程式首次執行時才下載；不隨 Git 提交，也不內嵌於 `GDriveDownloader.exe` 本身（維持獨立 exe，方便單獨更新）。
+- 呼叫 ffmpeg 合併時，若轉向其輸出（stderr），必須在程序執行期間持續讀取，並以 `-nostdin -loglevel error` 執行：未讀取的管線緩衝區（Windows 預設僅數 KB）一旦被進度訊息填滿，ffmpeg 會永久阻塞，實機曾因此卡在「正在合併」。合併失敗時須保留已下載的視訊與音訊檔並記錄 ffmpeg 的錯誤訊息，不得刪除音訊。
 - 程式啟動時優先使用與 `GDriveDownloader.exe` 同層的 `ffmpeg.exe`；找不到時才退回本機 `%LOCALAPPDATA%\GDriveDownloader\tools` 執行期下載作為保底（例如開發時直接執行未封裝的 build），不得反過來把执行期下載當成正式發行的主要取得方式。
 - 畫質偵測與實際媒體下載不依賴任何第三方下載工具（不使用 `yt-dlp` 或其他外部下載器）：畫質偵測透過 WebView2 與 Chrome DevTools Protocol，實際下載透過 .NET 內建 `HttpClient`，見第 2 節。
 - 上述 CI 下載或執行期保底下載的第三方工具二進位檔，不屬於根 `REPOSITORY_RULES.md` 第 5.1 節「Binary asset source integrity SOP」規範對象；該節僅規範提交進 Git、影響產品輸出的專案自有 binary source。
@@ -63,6 +64,7 @@
 - 主要字體 `Microsoft JhengHei UI`，找不到時由 Windows GDI+ 自動 fallback 到系統預設字型，不額外處理例外。
 - 主題色為 Teal（`#0D9488` 系列），Danger 另用獨立紅色（`#B43737` 系列），不與主題色混用。
 - 本專案的視覺樣式（`Theme.cs`）為獨立設計、獨立實作，僅在風格方向上參考「Modern Business Desktop、Teal 主題」等一般性設計語彙；不引用、不複製任何其他 repository 的原始碼、色票常數或品牌識別。
+- 應用程式圖示唯一來源為 `apps/GDriveDownloader/assets/GDriveDownloader.svg`（2026/12/06 經使用者目視確認採用）；`GDriveDownloader.ico` 由 Windows CI 以 ImageMagick 產生 256／128／64／48／32／24／16 px 多尺寸 ICO，經 `ApplicationIcon` 嵌入最終 exe 並同時作為內嵌資源供視窗與標題列使用，不提交至 Git。CI 須檢查 ICO 的實際尺寸 entries，並驗證最終發行 exe 取出的圖示與產生的 ICO 一致。
 
 ## 8. 平台範圍
 

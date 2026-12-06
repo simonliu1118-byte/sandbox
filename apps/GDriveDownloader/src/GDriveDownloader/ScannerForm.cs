@@ -29,6 +29,7 @@ internal sealed class ScannerForm : Form
         _log = log;
 
         Text = "正在分析影片畫質...";
+        AppIcon.Apply(this);
         Width = 900;
         Height = 650;
         StartPosition = FormStartPosition.CenterScreen;

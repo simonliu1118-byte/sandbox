@@ -95,6 +95,7 @@ internal sealed class MainForm : Form
         StartPosition = FormStartPosition.CenterScreen;
 
         Theme.ApplyForm(this);
+        AppIcon.Apply(this);
         BuildLayout();
         WireEvents();
 
@@ -112,7 +113,16 @@ internal sealed class MainForm : Form
     private void BuildLayout()
     {
         // ---- Top bar ----
-        _iconBadge.Controls.Add(_iconGlyph);
+        var headerIcon = AppIcon.CreateBitmap(32);
+        if (headerIcon != null)
+        {
+            _iconBadge.BackColor = Theme.Surface;
+            _iconBadge.Controls.Add(new PictureBox { Image = headerIcon, SizeMode = PictureBoxSizeMode.CenterImage, Dock = DockStyle.Fill });
+        }
+        else
+        {
+            _iconBadge.Controls.Add(_iconGlyph);
+        }
         Theme.StyleHeading(_titleLabel);
         Theme.StyleCaption(_versionLabel);
         var version = Assembly.GetExecutingAssembly().GetName().Version;

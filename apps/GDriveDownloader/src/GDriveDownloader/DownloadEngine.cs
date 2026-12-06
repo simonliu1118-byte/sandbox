@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.RegularExpressions;
 
 namespace GDriveDownloader;
@@ -164,17 +163,21 @@ internal static class DownloadEngine
         if (finalAudioPath != null && ffmpegPath != null)
         {
             log("正在合併視訊與音訊...");
-            var muxed = await MuxAsync(ffmpegPath, videoTempPath, finalAudioPath, finalPath, token);
+            var (muxed, muxError) = await FfmpegMuxer.MuxAsync(ffmpegPath, videoTempPath, finalAudioPath, finalPath, token);
             if (muxed)
             {
                 TryDelete(videoTempPath);
                 TryDelete(finalAudioPath);
+                log("合併完成。");
             }
             else
             {
-                log("合併失敗，改為只保留視訊檔。");
+                // Keep both downloaded streams instead of throwing the audio away.
+                TryDelete(finalPath);
+                var audioKeepPath = MakeUniquePath(Path.Combine(outputDirectory, $"{safeTitle}.audio.m4a"));
                 File.Move(videoTempPath, finalPath, overwrite: false);
-                TryDelete(finalAudioPath);
+                File.Move(finalAudioPath, audioKeepPath, overwrite: false);
+                log($"合併失敗（{muxError}），已分別保留視訊檔與音訊檔：{Path.GetFileName(audioKeepPath)}");
             }
         }
         else
@@ -354,29 +357,6 @@ internal static class DownloadEngine
         return mb >= 1 ? $"{mb:0.0} MB" : $"{bytes / 1024.0:0} KB";
     }
 
-    private static async Task<bool> MuxAsync(string ffmpegPath, string videoPath, string audioPath, string outputPath, CancellationToken token)
-    {
-        var psi = new ProcessStartInfo(ffmpegPath)
-        {
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true,
-        };
-        psi.ArgumentList.Add("-y");
-        psi.ArgumentList.Add("-i");
-        psi.ArgumentList.Add(videoPath);
-        psi.ArgumentList.Add("-i");
-        psi.ArgumentList.Add(audioPath);
-        psi.ArgumentList.Add("-c");
-        psi.ArgumentList.Add("copy");
-        psi.ArgumentList.Add(outputPath);
-
-        using var process = new Process { StartInfo = psi };
-        process.Start();
-        await process.WaitForExitAsync(token);
-        return process.ExitCode == 0 && File.Exists(outputPath) && new FileInfo(outputPath).Length > 0;
-    }
 
     private static string SanitizeFileName(string name)
     {

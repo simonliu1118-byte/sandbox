@@ -11,6 +11,7 @@ internal sealed class GoogleLoginForm : Form
     public GoogleLoginForm()
     {
         Text = "登入 Google 帳號";
+        AppIcon.Apply(this);
         Width = 900;
         Height = 700;
         StartPosition = FormStartPosition.CenterParent;
