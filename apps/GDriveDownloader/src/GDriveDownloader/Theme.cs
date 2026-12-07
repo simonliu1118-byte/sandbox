@@ -23,6 +23,7 @@ internal static class Theme
     public static readonly Color Danger = Color.FromArgb(180, 55, 55);
     public static readonly Color DangerHover = Color.FromArgb(164, 47, 47);
     public static readonly Color DangerBorder = Color.FromArgb(236, 200, 200);
+    public static readonly Color DangerSoft = Color.FromArgb(251, 236, 236);
 
     public const string FontFamily = "Microsoft JhengHei UI";
 

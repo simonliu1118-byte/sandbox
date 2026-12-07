@@ -3,7 +3,7 @@ using System.Reflection;
 
 namespace GDriveDownloader;
 
-internal sealed class MainForm : Form
+internal sealed partial class MainForm : Form
 {
     private const int Gutter = 20;
     private const int LogCollapsedHeight = 52;
@@ -92,6 +92,7 @@ internal sealed class MainForm : Form
             Log($"Log 檔案：{_logFilePath}");
             await RefreshLoginStatusAsync();
             _weeklyTimer.Start();
+            StartUpdateChecks();
             await SyncIfDueAsync();
         };
     }
@@ -105,8 +106,7 @@ internal sealed class MainForm : Form
             : new Panel { BackColor = Theme.Accent, Size = new Size(40, 40), Location = new Point(Gutter, 14) };
         Theme.StyleHeading(_titleLabel);
         Theme.StyleCaption(_versionLabel);
-        var version = Assembly.GetExecutingAssembly().GetName().Version;
-        _versionLabel.Text = version is null ? string.Empty : $"版本 {version.Major}.{version.Minor}.{version.Build}";
+        _versionLabel.Text = AppVersionInfo.Display;
         Theme.StyleSecondaryButton(_settingsButton);
         _loginButton.Text = "檢查登入狀態中…";
         Theme.StyleSecondaryButton(_loginButton);
@@ -186,6 +186,7 @@ internal sealed class MainForm : Form
         Controls.Add(_listHeader);
         Controls.Add(_inputPanel);
         Controls.Add(_topBar);
+        AddUpdateBanner();
     }
 
     private void LayoutListHeader()

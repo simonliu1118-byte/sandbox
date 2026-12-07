@@ -22,6 +22,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- VERSION／BUILD shown in the window and used by the self-update check. -->
+    <EmbeddedResource Include="..\..\VERSION" LogicalName="GDriveDownloader.VERSION" />
+    <EmbeddedResource Include="..\..\BUILD" LogicalName="GDriveDownloader.BUILD" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="UiPreview" />
   </ItemGroup>
 

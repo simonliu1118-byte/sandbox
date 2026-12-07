@@ -34,6 +34,7 @@
 - WebView2 使用固定的持久化 profile 目錄（本機 `%LOCALAPPDATA%\GDriveDownloader\WebView2Profile`），登入狀態預期可跨程式重啟保留，使用者不需每次重新登入。
 - 登入狀態一律即時查詢該持久化 profile 目前是否存在 Google 登入 session cookie（domain 為 google.com、cookie 名稱包含 `SID`／`LSID` 等關鍵字，不得限縮成少數幾個固定 cookie 名稱的白名單），不得依賴另外匯出到磁碟的 cookie 檔案作為登入狀態的唯一依據。
 - 登入 session 過期或失效時，由使用者手動重新點擊「登入 Google 帳號」更新登入狀態；程式不主動明碼保存帳號密碼，也不需要另外匯出、保存 cookie 檔案。
+- 畫質分析視窗在導覽前必須以 `CoreWebView2.IsMuted` 將整個頁面靜音（2026/12/07 使用者要求）；不得只靠播放開始後再用腳本把 `<video>` 設為靜音，那樣仍會先發出聲音。
 
 ## 4. 佇列與下載流程
 
@@ -47,7 +48,7 @@
 
 ## 5. 第三方工具依賴
 
-- `ffmpeg.exe`（僅用於將分開下載的視訊／音訊合併為單一 mp4）由 CI 在 Windows runner 上下載並與 `GDriveDownloader.exe` 一起放進正式發行 ZIP，使用者不需另外等待程式首次執行時才下載；不隨 Git 提交，也不內嵌於 `GDriveDownloader.exe` 本身（維持獨立 exe，方便單獨更新）。
+- `ffmpeg.exe`（僅用於將分開下載的視訊／音訊合併為單一 mp4，只做 stream copy，因此固定使用 BtbN 的 LGPL 版 build）由 CI 在 Windows runner 上下載並與 `GDriveDownloader.exe` 一起放進正式發行 ZIP，使用者不需另外等待程式首次執行時才下載；不隨 Git 提交，也不內嵌於 `GDriveDownloader.exe` 本身（維持獨立 exe，方便單獨更新）。
 - 呼叫 ffmpeg 合併時，若轉向其輸出（stderr），必須在程序執行期間持續讀取，並以 `-nostdin -loglevel error` 執行：未讀取的管線緩衝區（Windows 預設僅數 KB）一旦被進度訊息填滿，ffmpeg 會永久阻塞，實機曾因此卡在「正在合併」。合併失敗時須保留已下載的視訊與音訊檔並記錄 ffmpeg 的錯誤訊息，不得刪除音訊。
 - 程式啟動時優先使用與 `GDriveDownloader.exe` 同層的 `ffmpeg.exe`；找不到時才退回本機 `%LOCALAPPDATA%\GDriveDownloader\tools` 執行期下載作為保底（例如開發時直接執行未封裝的 build），不得反過來把执行期下載當成正式發行的主要取得方式。
 - 畫質偵測與實際媒體下載不依賴任何第三方下載工具（不使用 `yt-dlp` 或其他外部下載器）：畫質偵測透過 WebView2 與 Chrome DevTools Protocol，實際下載透過 .NET 內建 `HttpClient`，見第 2 節。
@@ -72,3 +73,11 @@
 ## 8. 平台範圍
 
 - 本專案僅支援 Windows 10/11 x64；不建立 macOS、Linux 或跨平台版本。
+
+## 9. 正式發行與自動更新
+
+- 正式 Release 只能由 `main` 以 `.github/workflows/gdrivedownloader-release.yml`（`workflow_dispatch`）建立；workflow 需核對 `VERSION`、`BUILD = 0`、tag 不存在、`CHANGELOG.md` 有該版段落，執行敏感資料掃描（含 `sites.google.com/`，確保來源頁面網址未進 repo），並驗證封裝內容只有 `GDriveDownloader.exe` 與 `ffmpeg.exe`、exe 圖示正確。
+- 版本身分：tag `GDriveDownloader-vX.Y.Z`，Release 標題 `GDriveDownloader VX.Y.Z`，資產 `GDriveDownloader_VX.Y.Z.zip`（內含單一 `GDriveDownloader` 資料夾）與 `GDriveDownloader_VX.Y.Z.zip.sha256`（`hash  檔名` 格式）。每版變更記錄於 `CHANGELOG.md`。
+- 自動更新流程依使用者要求（2026/12/07）比照同一使用者的 CYERPAutoInput：啟動約 20 秒後及每 4 小時查詢本 repo 的 GitHub Releases，只接受符合上述 tag 的正式版（排除 draft／prerelease，且 zip 與 `.sha256` 都必須是本 repo 該 tag 的下載網址），版本只比較 `X.Y.Z`；下載後必須核對 SHA-256，不符即放棄。
+- 只有在沒有下載中／排隊中的影片、沒有進行中的同步、且只開著主視窗時，才顯示 10 秒倒數後更新並重新開啟（「稍後再更新」延後 30 分鐘，倒數中開始工作即取消）；否則在程式關閉時套用、不自動重開。套用由程式結束後的 PowerShell 腳本執行：先備份將被覆蓋的檔案、再複製新版，失敗即還原備份並把結果留給下次啟動顯示，失敗後 8 小時再試。更新檢查或下載失敗只記入執行紀錄，不得中斷程式。
+- 自動更新只替換封裝內的檔案；`logs`、`Temp` 與 `%LOCALAPPDATA%\GDriveDownloader` 下的設定、下載紀錄、WebView2 profile 一律保留。CI 須以 Windows PowerShell 5.1 與 PowerShell 7 檢查更新腳本語法。

@@ -1,0 +1,140 @@
+name: GDriveDownloader Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: gdrivedownloader-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Verify release identity
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content 'apps/GDriveDownloader/VERSION' -Raw).Trim()
+          $build = (Get-Content 'apps/GDriveDownloader/BUILD' -Raw).Trim()
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid VERSION: $version" }
+          if ($build -ne '0') { throw "Formal release requires BUILD=0; current BUILD=$build" }
+          $tag = "GDriveDownloader-v$version"
+          if (git ls-remote --tags origin "refs/tags/$tag") { throw "Tag already exists: $tag" }
+          $notes = Get-Content 'apps/GDriveDownloader/CHANGELOG.md' -Raw
+          if ($notes -notmatch "(?m)^## V$([regex]::Escape($version))\b") { throw "CHANGELOG.md has no '## V$version' section." }
+          "RELEASE_VERSION=$version" >> $env:GITHUB_ENV
+          "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
+
+      - name: Sensitive-data scan
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # The source page URL lives only in each user's local settings.json (public repo).
+          $patterns = @('ghp_', 'github_pat_', 'AKIA', '-----BEGIN PRIVATE KEY-----', '-----BEGIN RSA PRIVATE KEY-----', '-----BEGIN OPENSSH PRIVATE KEY-----', 'sites.google.com/')
+          $files = git ls-files apps/GDriveDownloader
+          foreach ($file in $files) {
+            $text = Get-Content $file -Raw -ErrorAction SilentlyContinue
+            if ($null -eq $text) { continue }
+            foreach ($pattern in $patterns) {
+              if ($text.Contains($pattern)) { throw "Sensitive marker '$pattern' found in $file" }
+            }
+          }
+          Write-Host 'Sensitive-data scan passed.'
+
+      - name: Generate application icon
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $svg = 'apps/GDriveDownloader/assets/GDriveDownloader.svg'
+          $ico = 'apps/GDriveDownloader/src/GDriveDownloader/GDriveDownloader.ico'
+          & magick -background none $svg -define 'icon:auto-resize=256,128,64,48,32,24,16' $ico
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $ico)) { throw 'GDriveDownloader.ico generation failed.' }
+          $sizes = (& magick identify -format '%w ' $ico).Trim() -split ' '
+          foreach ($expected in 256, 128, 64, 48, 32, 24, 16) {
+            if ($sizes -notcontains "$expected") { throw "GDriveDownloader.ico is missing the ${expected}px entry." }
+          }
+          Get-FileHash $ico -Algorithm SHA256
+
+      - name: Publish
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet publish apps/GDriveDownloader/src/GDriveDownloader/GDriveDownloader.csproj `
+            -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true `
+            -o dist/GDriveDownloader
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed.' }
+
+      - name: Bundle LGPL FFmpeg
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'ffmpeg-lgpl.zip'
+          $extract = Join-Path $env:RUNNER_TEMP 'ffmpeg-lgpl'
+          Invoke-WebRequest -Uri 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-lgpl-8.1.zip' -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $extract -Force
+          $ffmpeg = Get-ChildItem -Path $extract -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ffmpeg) { throw 'ffmpeg.exe not found in downloaded archive.' }
+          Copy-Item $ffmpeg.FullName 'dist/GDriveDownloader/ffmpeg.exe' -Force
+          Get-FileHash 'dist/GDriveDownloader/ffmpeg.exe' -Algorithm SHA256
+
+      - name: Verify package and write checksum
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @(Get-ChildItem 'dist/GDriveDownloader' -File | Where-Object { $_.Extension -ne '.pdb' })
+          Get-ChildItem 'dist/GDriveDownloader' -Filter *.pdb | Remove-Item
+          $names = ($files.Name | Sort-Object) -join ','
+          if ($names -ne 'ffmpeg.exe,GDriveDownloader.exe') { throw "Unexpected package contents: $names" }
+          Add-Type -AssemblyName System.Drawing
+          $fromExe = [System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path 'dist/GDriveDownloader/GDriveDownloader.exe').Path).ToBitmap()
+          $fromIco = (New-Object System.Drawing.Icon((Resolve-Path 'apps/GDriveDownloader/src/GDriveDownloader/GDriveDownloader.ico').Path, $fromExe.Width, $fromExe.Height)).ToBitmap()
+          $diff = 0
+          for ($x = 0; $x -lt $fromExe.Width; $x++) { for ($y = 0; $y -lt $fromExe.Height; $y++) {
+            $a = $fromExe.GetPixel($x, $y); $b = $fromIco.GetPixel($x, $y)
+            if ([Math]::Max([Math]::Max([Math]::Abs($a.R - $b.R), [Math]::Abs($a.G - $b.G)), [Math]::Max([Math]::Abs($a.B - $b.B), [Math]::Abs($a.A - $b.A))) -gt 24) { $diff++ }
+          } }
+          if ($diff / ($fromExe.Width * $fromExe.Height) -gt 0.05) { throw 'The exe does not carry the application icon.' }
+          $zipName = "GDriveDownloader_V$env:RELEASE_VERSION.zip"
+          Compress-Archive -Path 'dist/GDriveDownloader' -DestinationPath "dist/$zipName"
+          $hash = (Get-FileHash "dist/$zipName" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $zipName" | Set-Content "dist/$zipName.sha256" -Encoding ascii -NoNewline
+          "ZIP_NAME=$zipName" >> $env:GITHUB_ENV
+          Write-Host "$zipName SHA-256: $hash"
+
+          # Release notes: this version's CHANGELOG section plus the checksum.
+          $changelog = Get-Content 'apps/GDriveDownloader/CHANGELOG.md' -Raw
+          $section = [regex]::Match($changelog, "(?ms)^## V$([regex]::Escape($env:RELEASE_VERSION))\b.*?(?=^## |\z)").Value.Trim()
+          $body = ($section -split "`n" | Select-Object -Skip 1) -join "`n"
+          @(
+            "# GDriveDownloader V$env:RELEASE_VERSION",
+            '',
+            $body.Trim(),
+            '',
+            '## 下載',
+            "下載 ``$zipName``，解壓後執行 ``GDriveDownloader\GDriveDownloader.exe``。已安裝的版本會自動更新。",
+            '',
+            '## SHA-256',
+            "``$hash  $zipName``"
+          ) | Set-Content 'dist/release-notes.md' -Encoding utf8
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh release create $env:RELEASE_TAG "dist/$env:ZIP_NAME" "dist/$env:ZIP_NAME.sha256" `
+            --repo $env:GITHUB_REPOSITORY --target main `
+            --title "GDriveDownloader V$env:RELEASE_VERSION" --notes-file dist/release-notes.md

@@ -108,8 +108,19 @@ jobs:
           $p = Start-Process -FilePath $exe.FullName -ArgumentList (Join-Path $env:GITHUB_WORKSPACE 'ui-preview') -PassThru -Wait
           if ($p.ExitCode -ne 0) { throw "UiPreview exited with $($p.ExitCode)" }
           $pngs = Get-ChildItem ui-preview -Filter *.png
-          if ($pngs.Count -lt 4) { throw "Expected 4 preview images, got $($pngs.Count)" }
+          if ($pngs.Count -lt 5) { throw "Expected 5 preview images, got $($pngs.Count)" }
           $pngs | ForEach-Object { "$($_.Name) $($_.Length) bytes" }
+
+      - name: Check self-update script syntax
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tokens = $null; $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'ui-preview/apply-update.ps1').Path, [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Host $_.ToString() }; throw 'apply-update.ps1 has syntax errors.' }
+          # Windows PowerShell 5.1 runs the script on users' machines; parse it there too.
+          powershell.exe -NoProfile -Command "`$t=`$null;`$e=`$null;[void][System.Management.Automation.Language.Parser]::ParseFile('$((Resolve-Path 'ui-preview/apply-update.ps1').Path)',[ref]`$t,[ref]`$e); if (`$e.Count) { `$e | % { `$_.ToString() }; exit 1 }"
+          if ($LASTEXITCODE -ne 0) { throw 'apply-update.ps1 does not parse in Windows PowerShell 5.1.' }
+          Write-Host 'apply-update.ps1 parses cleanly.'
 
       - uses: actions/upload-artifact@v4
         with:
@@ -119,7 +130,7 @@ jobs:
 
       - name: Bundle ffmpeg
         run: |
-          Invoke-WebRequest -Uri 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip' -OutFile 'ffmpeg.zip'
+          Invoke-WebRequest -Uri 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-lgpl-8.1.zip' -OutFile 'ffmpeg.zip'
           Expand-Archive -Path 'ffmpeg.zip' -DestinationPath 'ffmpeg-extracted'
           $ffmpegExe = Get-ChildItem -Path 'ffmpeg-extracted' -Filter 'ffmpeg.exe' -Recurse | Select-Object -First 1
           if (-not $ffmpegExe) {

@@ -66,6 +66,20 @@ internal static class Program
             dialog.Close();
         }
 
+        using (var countdown = new UpdateCountdownForm("GDriveDownloader", "0.1.1", 10, () => false) { StartPosition = FormStartPosition.Manual, Location = new Point(0, 0) })
+        {
+            countdown.Show();
+            Application.DoEvents();
+            Save(countdown, Path.Combine(outDir, "5-update-countdown.png"));
+            countdown.Close();
+        }
+
+        // The self-update script, filled in with sample paths, for the CI PowerShell syntax check.
+        File.WriteAllText(Path.Combine(outDir, "apply-update.ps1"),
+            AppUpdater.BuildScript(1234, @"C:\Temp\update-V0.1.1\unpacked\GDriveDownloader", @"C:\Apps\GDriveDownloader",
+                @"C:\Apps\GDriveDownloader\GDriveDownloader.exe", @"C:\Temp\update-V0.1.1", new Version(0, 1, 1), restart: true),
+            new System.Text.UTF8Encoding(true));
+
         return 0;
     }
 

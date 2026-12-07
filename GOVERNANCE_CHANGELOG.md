@@ -1,5 +1,9 @@
 # Sandbox Governance Changelog
 
+## 1.2.15 — 2026/12/07
+
+- `apps/GDriveDownloader/PROJECT_RULES.md` 新增第 9 節「正式發行與自動更新」：正式 Release 只由 `main` 手動執行專屬 workflow，核對 `BUILD = 0`、tag、`CHANGELOG.md` 與敏感資料（含來源頁面網址）；固定 tag／資產命名；依使用者要求比照 CYERPAutoInput 的自動更新流程（只接受本專案正式 tag、核對 SHA-256、閒置時倒數更新、失敗還原、保留使用者資料）。第 3 節新增畫質分析視窗須以 `CoreWebView2.IsMuted` 靜音；第 5 節固定使用 LGPL 版 ffmpeg。
+
 ## 1.2.14 — 2026/12/07
 
 - `apps/GDriveDownloader/PROJECT_RULES.md` 第 4 節改寫佇列與介面規則：加入後自動開始、移除整體開始／停止按鈕、改為可設定同時下載數（1–5，預設 2）並排隊；任務改為精簡列，分析中轉圈、下載中視訊／音訊左右並排進度條、下載後單一合併進度條，每列各自停止／重試／開啟資料夾／移除，並提供「清除已完成」。新增來源頁面同步規則（網址只存於本機設定檔、不得進 Git；逐部「不要下載」與關鍵字忽略名單；略過已下載；同步一次依序加入全部；每週自動同步僅在程式開啟時執行）。第 6 節預設下載位置改為桌面，並明定 `settings.json`／`history.json` 的保存位置。
