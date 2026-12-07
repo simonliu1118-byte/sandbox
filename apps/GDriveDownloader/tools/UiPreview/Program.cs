@@ -30,6 +30,7 @@ internal static class Program
 
             var rows = (FlowLayoutPanel)Field(main, "_rows");
             ((Control)Field(main, "_emptyLabel")).Visible = false;
+            ((Control)Field(main, "_rows")).Visible = true;
             foreach (var item in SampleItems())
             {
                 var row = new TaskRow(item) { Width = rows.ClientSize.Width, Margin = Padding.Empty };

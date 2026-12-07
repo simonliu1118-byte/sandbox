@@ -62,6 +62,22 @@ internal sealed class SettingsForm : Form
 
         BuildLayout();
         ClientSize = new Size(ContentWidth + Pad * 2, _contentBottom + 28 + FooterHeight);
+        // Fonts and DPI scaling can make the measured layout taller than planned, so fit the
+        // dialog to where its controls actually ended up once it is about to be shown.
+        Load += (_, _) =>
+        {
+            var bottom = 0;
+            foreach (Control control in Controls)
+            {
+                if (control.Dock == DockStyle.None)
+                {
+                    bottom = Math.Max(bottom, control.Bottom);
+                }
+            }
+
+            var footer = Controls.OfType<Panel>().First(p => p.Dock == DockStyle.Bottom);
+            ClientSize = new Size(ClientSize.Width, bottom + 20 + footer.Height);
+        };
 
         _folderField.Box.Text = settings.DownloadDirectory;
         _folderField.Box.ReadOnly = true;

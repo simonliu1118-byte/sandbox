@@ -149,6 +149,7 @@ internal sealed class MainForm : Form
         _listFrame.Controls.Add(_rows);
         _listFrame.Controls.Add(_emptyLabel);
         _emptyLabel.BringToFront();
+        _rows.Visible = false; // only one of the empty hint and the rows is shown at a time
         _listHost.Controls.Add(_listFrame);
         _rows.Layout += (_, _) => SizeRows();
 
@@ -300,6 +301,7 @@ internal sealed class MainForm : Form
         _queue.Add(item);
         _rows.Controls.Add(row);
         _emptyLabel.Visible = false;
+        _rows.Visible = true;
         UpdateCounts();
         StartNext();
         return true;
@@ -431,6 +433,7 @@ internal sealed class MainForm : Form
         }
 
         _emptyLabel.Visible = _queue.Count == 0;
+        _rows.Visible = _queue.Count > 0;
         UpdateCounts();
     }
 
