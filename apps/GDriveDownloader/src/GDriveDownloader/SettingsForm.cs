@@ -153,13 +153,13 @@ internal sealed class SettingsForm : Form
         _skipDownloaded.CheckedChanged += (_, _) => RefreshStates();
         y += 24;
         Place(_list, Pad, y, ContentWidth);
-        _list.Height = 232;
+        _list.Height = 190;
         _list.Font = Theme.BodyFont;
         _list.Columns.Add("不要下載", 72);
         _list.Columns.Add("標題", ContentWidth - 72 - 190 - 4 - SystemInformation.VerticalScrollBarWidth);
         _list.Columns.Add("狀態", 190);
         _list.ItemChecked += (_, e) => OnItemChecked(e.Item);
-        y += 232 + 6;
+        y += 190 + 6;
         y = Caption("勾選＝不要下載（會記住這一部）。新出現在頁面上的影片預設會下載。", y);
         y += 18;
 
