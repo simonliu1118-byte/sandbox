@@ -6,6 +6,7 @@ on:
     paths:
       - 'apps/GDriveDownloader/src/**'
       - 'apps/GDriveDownloader/assets/**'
+      - 'apps/GDriveDownloader/tools/**'
       - 'apps/GDriveDownloader/VERSION'
       - 'apps/GDriveDownloader/BUILD'
       - '.github/workflows/gdrivedownloader-build.yml'
@@ -98,6 +99,23 @@ jobs:
           $ratio = $diff / ($fromExe.Width * $fromExe.Height)
           Write-Host ("Exe icon {0}x{1}, pixels differing from generated ICO: {2} ({3:P1})" -f $fromExe.Width, $fromExe.Height, $diff, $ratio)
           if ($ratio -gt 0.05) { throw 'The published exe does not carry the generated application icon.' }
+
+      - name: Render UI preview
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet build apps/GDriveDownloader/tools/UiPreview/UiPreview.csproj -c Release
+          $exe = Get-ChildItem -Path apps/GDriveDownloader/tools/UiPreview/bin/Release -Filter UiPreview.exe -Recurse | Select-Object -First 1
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList (Join-Path $env:GITHUB_WORKSPACE 'ui-preview') -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "UiPreview exited with $($p.ExitCode)" }
+          $pngs = Get-ChildItem ui-preview -Filter *.png
+          if ($pngs.Count -lt 4) { throw "Expected 4 preview images, got $($pngs.Count)" }
+          $pngs | ForEach-Object { "$($_.Name) $($_.Length) bytes" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GDriveDownloader-UI-preview-${{ steps.version.outputs.slug }}
+          path: ui-preview/*.png
+          retention-days: 3
 
       - name: Bundle ffmpeg
         run: |

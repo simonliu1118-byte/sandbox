@@ -1,5 +1,9 @@
 # Sandbox Governance Changelog
 
+## 1.2.14 — 2026/12/07
+
+- `apps/GDriveDownloader/PROJECT_RULES.md` 第 4 節改寫佇列與介面規則：加入後自動開始、移除整體開始／停止按鈕、改為可設定同時下載數（1–5，預設 2）並排隊；任務改為精簡列，分析中轉圈、下載中視訊／音訊左右並排進度條、下載後單一合併進度條，每列各自停止／重試／開啟資料夾／移除，並提供「清除已完成」。新增來源頁面同步規則（網址只存於本機設定檔、不得進 Git；逐部「不要下載」與關鍵字忽略名單；略過已下載；同步一次依序加入全部；每週自動同步僅在程式開啟時執行）。第 6 節預設下載位置改為桌面，並明定 `settings.json`／`history.json` 的保存位置。
+
 ## 1.2.13 — 2026/12/06
 
 - `apps/GDriveDownloader/PROJECT_RULES.md` 新增兩條規則：(1) 呼叫 ffmpeg 合併時必須持續讀取被轉向的輸出並以 `-nostdin -loglevel error` 執行，避免管線緩衝區填滿造成永久阻塞（實機曾卡在「正在合併」），合併失敗時保留視訊與音訊檔；(2) 應用程式圖示以 `assets/GDriveDownloader.svg` 為唯一來源（已經使用者目視確認），由 CI 產生多尺寸 ICO 並嵌入 exe，CI 須驗證 ICO entries 與最終 exe 的圖示。

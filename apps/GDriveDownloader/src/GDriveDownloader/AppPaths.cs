@@ -13,11 +13,6 @@ internal static class AppPaths
 
     public static string WebView2ProfileDir { get; } = Path.Combine(RootDir, "WebView2Profile");
 
-    public static string DefaultDownloadDir { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-        "Downloads",
-        "GDriveDownloader");
-
     public static string FfmpegExe { get; } = Path.Combine(ToolsDir, "ffmpeg.exe");
 
     /// <summary>ffmpeg.exe shipped alongside GDriveDownloader.exe by the release build.</summary>
@@ -29,6 +24,5 @@ internal static class AppPaths
         Directory.CreateDirectory(ToolsDir);
         Directory.CreateDirectory(LogsDir);
         Directory.CreateDirectory(WebView2ProfileDir);
-        Directory.CreateDirectory(DefaultDownloadDir);
     }
 }

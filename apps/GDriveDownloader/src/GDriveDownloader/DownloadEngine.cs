@@ -1,5 +1,3 @@
-using System.Text.RegularExpressions;
-
 namespace GDriveDownloader;
 
 internal sealed class DownloadEngineResult
@@ -10,7 +8,9 @@ internal sealed class DownloadEngineResult
 
     public string? ErrorMessage { get; init; }
 
-    public static DownloadEngineResult Succeeded(string path) => new() { Success = true, OutputPath = path };
+    public string? Title { get; init; }
+
+    public static DownloadEngineResult Succeeded(string path, string title) => new() { Success = true, OutputPath = path, Title = title };
 
     public static DownloadEngineResult Failed(string message) => new() { Success = false, ErrorMessage = message };
 }
@@ -37,19 +37,17 @@ internal static class DownloadEngine
         string driveUrl,
         string outputDirectory,
         string? ffmpegPath,
-        Action<string> log,
-        Action<double?, string> onVideoProgress,
-        Action<double?, string> onAudioProgress,
-        Action<bool> onAudioAvailable,
-        CancellationToken token,
-        Action<string>? onTitle = null)
+        DownloadCallbacks callbacks,
+        CancellationToken token)
     {
-        var fileId = ExtractFileId(driveUrl);
+        var log = callbacks.Log;
+        var fileId = DriveLink.TryGetFileId(driveUrl);
         if (fileId is null)
         {
             return DownloadEngineResult.Failed("無法從連結解析出 Google Drive 檔案 ID。");
         }
 
+        callbacks.Phase?.Invoke(DownloadPhase.Analyzing);
         log("正在開啟 Google Drive 播放頁面並分析可用畫質...");
 
         // The scanner stays open and keeps playing (muted) in the background for
@@ -68,8 +66,8 @@ internal static class DownloadEngine
         }
 
         var initialCandidates = scanner.Candidates.ToList();
-        var title = string.IsNullOrWhiteSpace(scanner.VideoTitle) ? fileId : scanner.VideoTitle!;
-        onTitle?.Invoke(title);
+        var title = string.IsNullOrWhiteSpace(scanner.VideoTitle) ? fileId : DriveLink.StripVideoExtension(scanner.VideoTitle!);
+        callbacks.Title?.Invoke(title);
 
         if (initialCandidates.Count == 0)
         {
@@ -96,11 +94,13 @@ internal static class DownloadEngine
             .OrderBy(c => c.MimeType?.StartsWith("audio/mp4", StringComparison.OrdinalIgnoreCase) == true ? 0 : 1)
             .ToList();
         var hasAudio = initialAudioCandidates.Count > 0;
-        onAudioAvailable(hasAudio);
+        callbacks.AudioAvailable?.Invoke(hasAudio);
+        callbacks.Quality?.Invoke(bestVideoGroup[0].Label);
 
         log($"偵測到最高畫質：{bestVideoGroup[0].Label}（{bestVideoGroup.Count} 個候選來源，另有 {initialAudioCandidates.Count} 個音訊來源）。");
 
-        var safeTitle = SanitizeFileName(title);
+        var safeTitle = DriveLink.SafeFileName(title);
+        callbacks.Phase?.Invoke(DownloadPhase.Downloading);
         var videoTempPath = Path.Combine(outputDirectory, $"{safeTitle}.video.tmp");
         var audioTempPath = Path.Combine(outputDirectory, $"{safeTitle}.audio.tmp");
 
@@ -110,7 +110,7 @@ internal static class DownloadEngine
             videoTempPath,
             "視訊",
             log,
-            onVideoProgress,
+            callbacks.VideoProgress ?? (_ => { }),
             () => scanner.Candidates.Where(c => c.Kind == StreamKind.Video && c.Height == targetHeight).ToList(),
             token);
 
@@ -121,7 +121,7 @@ internal static class DownloadEngine
                 audioTempPath,
                 "音訊",
                 log,
-                onAudioProgress,
+                callbacks.AudioProgress ?? (_ => { }),
                 () => scanner.Candidates.Where(c => c.Kind == StreamKind.Audio).ToList(),
                 token)
             : null;
@@ -136,7 +136,7 @@ internal static class DownloadEngine
         }
 
         var videoOutcome = videoTask.Result;
-        if (videoOutcome.Result is not (FetchResult.Success or FetchResult.SlowAborted))
+        if (videoOutcome.Result != FetchResult.Success)
         {
             TryDelete(videoTempPath);
             TryDelete(audioTempPath);
@@ -147,7 +147,7 @@ internal static class DownloadEngine
         if (audioTask != null)
         {
             var audioOutcome = audioTask.Result;
-            if (audioOutcome.Result is FetchResult.Success or FetchResult.SlowAborted)
+            if (audioOutcome.Result == FetchResult.Success)
             {
                 finalAudioPath = audioTempPath;
             }
@@ -162,8 +162,10 @@ internal static class DownloadEngine
 
         if (finalAudioPath != null && ffmpegPath != null)
         {
+            callbacks.Phase?.Invoke(DownloadPhase.Merging);
             log("正在合併視訊與音訊...");
-            var (muxed, muxError) = await FfmpegMuxer.MuxAsync(ffmpegPath, videoTempPath, finalAudioPath, finalPath, token);
+            var (muxed, muxError) = await FfmpegMuxer.MuxAsync(
+                ffmpegPath, videoTempPath, finalAudioPath, finalPath, VideoUrl.DurationSeconds(bestVideoGroup[0].Url), callbacks.MergeProgress, token);
             if (muxed)
             {
                 TryDelete(videoTempPath);
@@ -190,7 +192,7 @@ internal static class DownloadEngine
             }
         }
 
-        return DownloadEngineResult.Succeeded(finalPath);
+        return DownloadEngineResult.Succeeded(finalPath, title);
     }
 
     /// <summary>
@@ -207,7 +209,7 @@ internal static class DownloadEngine
         string destinationPath,
         string kindLabel,
         Action<string> log,
-        Action<double?, string> progress,
+        Action<StreamProgress> progress,
         Func<List<VideoSourceCandidate>> getLiveCandidates,
         CancellationToken token)
     {
@@ -262,7 +264,7 @@ internal static class DownloadEngine
             waitedWithoutNew = TimeSpan.Zero;
 
             log($"正在下載{kindLabel}來源（{next.Label}）...");
-            progress(null, "準備下載...");
+            progress(new StreamProgress(0, null, 0));
 
             var outcome = await HttpMediaDownloader.DownloadAsync(
                 next.Url,
@@ -297,7 +299,7 @@ internal static class DownloadEngine
         string destinationPath,
         string kindLabel,
         Action<string> log,
-        Action<double?, string> progress,
+        Action<StreamProgress> progress,
         CancellationToken token)
     {
         for (var attempt = 1; attempt <= MaxStallRetries; attempt++)
@@ -326,44 +328,26 @@ internal static class DownloadEngine
     }
 
     /// <summary>
-    /// Turns raw byte/elapsed-time/content-length samples into the (fraction,
-    /// label) shape the task card's progress bar wants, instead of printing every
-    /// sample to the log box (the log is for discrete events, not a progress feed).
+    /// Turns raw byte/elapsed-time/content-length samples into <see cref="StreamProgress"/>,
+    /// with speed measured over the last few seconds so the remaining-time estimate
+    /// follows the current rate (e.g. after switching to Range requests).
     /// </summary>
-    private static Action<long, double, long?> MakeProgressHandler(Action<double?, string> progress)
+    private static Action<long, double, long?> MakeProgressHandler(Action<StreamProgress> progress)
     {
+        var samples = new Queue<(double Seconds, long Bytes)>();
         return (bytes, seconds, contentLength) =>
         {
-            var kbps = seconds > 0 ? bytes / 1024.0 / seconds : 0;
-            double? fraction = contentLength is > 0 ? Math.Clamp((double)bytes / contentLength.Value, 0, 1) : null;
+            samples.Enqueue((seconds, bytes));
+            while (samples.Count > 2 && seconds - samples.Peek().Seconds > 3)
+            {
+                samples.Dequeue();
+            }
 
-            var sizeLabel = contentLength is > 0
-                ? $"{FormatBytes(bytes)} / {FormatBytes(contentLength.Value)}"
-                : FormatBytes(bytes);
-            var speedLabel = kbps >= 1024 ? $"{kbps / 1024:0.0} MB/s" : $"{kbps:0} KB/s";
-
-            progress(fraction, $"{sizeLabel}，約 {speedLabel}");
+            var (oldSeconds, oldBytes) = samples.Peek();
+            var span = seconds - oldSeconds;
+            var speed = span > 0.2 ? (bytes - oldBytes) / span : (seconds > 0 ? bytes / seconds : 0);
+            progress(new StreamProgress(bytes, contentLength is > 0 ? contentLength : null, speed));
         };
-    }
-
-    /// <summary>
-    /// Google Drive videos routinely run into the hundreds of MB, so a raw KB
-    /// count ("184653 KB") is unreadable; switch to MB once the value is at
-    /// least 1 MB and fall back to KB only for genuinely small values.
-    /// </summary>
-    private static string FormatBytes(long bytes)
-    {
-        var mb = bytes / 1024.0 / 1024.0;
-        return mb >= 1 ? $"{mb:0.0} MB" : $"{bytes / 1024.0:0} KB";
-    }
-
-
-    private static string SanitizeFileName(string name)
-    {
-        var invalid = Path.GetInvalidFileNameChars();
-        var chars = name.Select(c => invalid.Contains(c) ? '_' : c).ToArray();
-        var result = new string(chars).Trim();
-        return string.IsNullOrWhiteSpace(result) ? "GDriveVideo" : result;
     }
 
     private static string MakeUniquePath(string path)
@@ -407,15 +391,4 @@ internal static class DownloadEngine
         }
     }
 
-    private static string? ExtractFileId(string url)
-    {
-        var match = Regex.Match(url, @"/d/([a-zA-Z0-9_-]{10,})");
-        if (match.Success)
-        {
-            return match.Groups[1].Value;
-        }
-
-        match = Regex.Match(url, @"[?&]id=([a-zA-Z0-9_-]{10,})");
-        return match.Success ? match.Groups[1].Value : null;
-    }
 }

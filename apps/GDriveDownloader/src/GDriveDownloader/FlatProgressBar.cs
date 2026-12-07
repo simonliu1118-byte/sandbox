@@ -16,13 +16,15 @@ internal sealed class FlatProgressBar : Control
     public FlatProgressBar()
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-        Height = 8;
+        Height = 6;
         _animation.Tick += (_, _) =>
         {
             _phase = (_phase + 0.015f) % 1.3f;
             Invalidate();
         };
     }
+
+    public Color BarColor { get; set; } = Theme.Accent;
 
     public double? Fraction
     {
@@ -50,7 +52,7 @@ internal sealed class FlatProgressBar : Control
 
         var track = new RectangleF(0, 0, Width - 1, Height - 1);
         using (var trackPath = RoundedRect(track))
-        using (var trackBrush = new SolidBrush(Theme.NeutralSoft))
+        using (var trackBrush = new SolidBrush(Theme.Track))
         {
             g.FillPath(trackBrush, trackPath);
         }
@@ -70,7 +72,7 @@ internal sealed class FlatProgressBar : Control
         if (fill.Width >= 1)
         {
             using var fillPath = RoundedRect(fill);
-            using var fillBrush = new SolidBrush(Theme.Accent);
+            using var fillBrush = new SolidBrush(BarColor);
             g.FillPath(fillBrush, fillPath);
         }
     }

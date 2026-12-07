@@ -34,6 +34,15 @@ internal static class VideoUrl
         return $"{url}{separator}alr=yes&cpn={cpn}&c=WEB_EMBEDDED_PLAYER&cver={PlayerClientVersion}&rn=1&rbuf=0&srfvp=1";
     }
 
+    /// <summary>The media duration Google puts in the URL ("dur=7415.800"), if present.</summary>
+    public static double? DurationSeconds(string url)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(url, @"[?&]dur=([0-9]+(?:\.[0-9]+)?)");
+        return match.Success && double.TryParse(match.Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var seconds) && seconds > 0
+            ? seconds
+            : null;
+    }
+
     /// <summary>
     /// Strips only the "range" and "ump" query parameters (the user's manual
     /// step); every other parameter, including rn/rbuf, is kept verbatim.

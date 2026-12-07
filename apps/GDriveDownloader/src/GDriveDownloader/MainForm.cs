@@ -5,73 +5,60 @@ namespace GDriveDownloader;
 
 internal sealed class MainForm : Form
 {
-    // ---- Top bar -----------------------------------------------------
-    private readonly Panel _topBar = new() { Dock = DockStyle.Top, Height = 64, BackColor = Theme.Surface };
-    private readonly Label _titleLabel = new() { Text = "Google Drive 影片下載器", AutoSize = true, Left = 56, Top = 12 };
-    private readonly Label _versionLabel = new() { AutoSize = true, Left = 56, Top = 36 };
-    private readonly Panel _iconBadge = new() { Left = 16, Top = 14, Width = 34, Height = 34, BackColor = Theme.Accent };
-    private readonly Label _iconGlyph = new() { Text = "⤓", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Color.White, Font = new Font(Theme.FontFamily, 14f, FontStyle.Bold) };
+    private const int Gutter = 20;
+    private const int LogCollapsedHeight = 52;
+    private const int LogExpandedHeight = 210;
 
-    // Login status and the login action share a single button: while logged out
-    // it reads "登入 Google 帳號" and opens the login window; once logged in it
-    // just displays the logged-in state (still re-clickable to re-authenticate).
-    private readonly Button _loginButton = new() { Width = 160, Height = 30, Top = 17 };
-    private readonly Button _openLogButton = new() { Text = "開啟 Log 資料夾", Width = 120, Height = 30, Top = 17 };
-
-    // ---- Input panel ---------------------------------------------------
-    private readonly Panel _inputPanel = new() { Dock = DockStyle.Top, Height = 130, BackColor = Theme.Surface, Padding = new Padding(16, 12, 16, 12) };
-    private readonly Label _urlSectionLabel = new() { Text = "影片網址", AutoSize = true, Left = 16, Top = 10 };
-    private readonly TextBox _urlBox = new() { Left = 16, Top = 32, Width = 700, Height = 30 };
-    private readonly Button _enqueueButton = new() { Text = "加入佇列", Left = 724, Top = 31, Width = 110, Height = 32 };
-    private readonly Label _hintLabel1 = new() { Text = "公開影片不需登入；無權限的私人影片請先登入 Google 帳號後再加入佇列。", AutoSize = true, Left = 16, Top = 68 };
-    private readonly Label _hintLabel2 = new() { AutoSize = true, Left = 16, Top = 86 };
-    private readonly Button _browseButton = new() { Text = "變更資料夾", Left = 834, Top = 84, Width = 100, Height = 26 };
-
-    // ---- Task list -------------------------------------------------
-    private readonly Panel _taskListPanel = new() { Dock = DockStyle.Fill, BackColor = Theme.Window, Padding = new Padding(16, 12, 16, 12) };
-    private readonly Panel _taskListHeader = new() { Dock = DockStyle.Top, Height = 44, BackColor = Theme.Surface };
-    private readonly Label _taskListTitle = new() { Text = "任務清單", AutoSize = true, Left = 12, Top = 12 };
-    private readonly Label _taskCountsLabel = new() { AutoSize = true, Top = 15 };
-    private readonly Button _startButton = new() { Text = "開始下載佇列", Width = 130, Height = 30, Top = 7 };
-    private readonly Button _stopButton = new() { Text = "停止", Width = 90, Height = 30, Top = 7, Enabled = false };
-
-    private readonly FlowLayoutPanel _taskListFlow = new()
-    {
-        Dock = DockStyle.Fill,
-        FlowDirection = FlowDirection.TopDown,
-        WrapContents = false,
-        AutoScroll = true,
-        BackColor = Theme.Window,
-    };
-
-    private readonly Label _emptyStateLabel = new()
-    {
-        Text = "尚未加入影片網址",
-        TextAlign = ContentAlignment.MiddleCenter,
-        Dock = DockStyle.Fill,
-        Visible = true,
-    };
-
-    // ---- Log panel -------------------------------------------------
-    private readonly Panel _logPanel = new() { Dock = DockStyle.Bottom, Height = 130, BackColor = Theme.Surface, Padding = new Padding(16, 8, 16, 8) };
-    private readonly Label _logSectionLabel = new() { Text = "執行紀錄", AutoSize = true, Left = 16, Top = 6 };
-    private readonly TextBox _logBox = new()
-    {
-        Left = 16,
-        Top = 28,
-        Multiline = true,
-        ReadOnly = true,
-        ScrollBars = ScrollBars.Vertical,
-    };
-
-    // ---- Status bar -------------------------------------------------
-    private readonly Panel _statusBar = new() { Dock = DockStyle.Bottom, Height = 30, BackColor = Theme.Window };
-    private readonly Label _statusCountsLabel = new() { AutoSize = true, Left = 16, Top = 7 };
-    private readonly Label _outputPathLabel = new() { AutoSize = true, Top = 7 };
-    private readonly TextBox _outputDirBox = new() { Visible = false };
-
+    private readonly AppSettings _settings = AppSettings.Load();
+    private readonly DownloadHistory _history = DownloadHistory.Load();
     private readonly List<QueueItem> _queue = new();
-    private CancellationTokenSource? _cts;
+    private readonly System.Windows.Forms.Timer _weeklyTimer = new() { Interval = 30 * 60 * 1000 };
+    private Task<string?>? _ffmpegTask;
+    private bool _syncing;
+
+    // ---- top bar ----
+    private readonly Panel _topBar = new() { Dock = DockStyle.Top, Height = 68, BackColor = Theme.Surface };
+    private readonly Label _titleLabel = new() { Text = "Google Drive 影片下載器", AutoSize = true, Left = 72, Top = 13 };
+    private readonly Label _versionLabel = new() { AutoSize = true, Left = 73, Top = 40 };
+    private readonly Button _loginButton = new() { Size = new Size(150, 34), Top = 17 };
+    private readonly Button _settingsButton = new() { Text = "設定", Size = new Size(76, 34), Top = 17 };
+
+    // ---- input ----
+    private readonly Panel _inputPanel = new() { Dock = DockStyle.Top, Height = 86, BackColor = Theme.Surface };
+    private readonly FieldBox _urlField = new() { Left = Gutter, Top = 14 };
+    private readonly Button _addButton = new() { Text = "加入", Size = new Size(76, 36), Top = 14 };
+    private readonly Label _hintLabel = new() { AutoSize = true, Left = Gutter, Top = 59 };
+
+    // ---- list ----
+    private readonly Panel _listHeader = new() { Dock = DockStyle.Top, Height = 52, BackColor = Theme.Window };
+    private readonly Label _listTitle = new() { Text = "任務清單", AutoSize = true, Left = Gutter, Top = 19 };
+    private readonly Label _countsLabel = new() { AutoSize = true, Top = 22 };
+    private readonly Button _syncButton = new() { Text = "從來源頁面同步", Size = new Size(124, 30), Top = 14 };
+    private readonly Button _clearButton = new() { Text = "清除已完成", Size = new Size(92, 30), Top = 14 };
+    private readonly Panel _listHost = new() { Dock = DockStyle.Fill, BackColor = Theme.Window, Padding = new Padding(Gutter, 0, Gutter, 0) };
+    private readonly Panel _listFrame = new() { Dock = DockStyle.Fill, BackColor = Theme.Surface, Padding = new Padding(1) };
+    private readonly FlowLayoutPanel _rows = new() { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, BackColor = Theme.Surface };
+    private readonly Label _emptyLabel = new()
+    {
+        Text = "尚未加入影片。貼上 Google Drive 網址，或按「從來源頁面同步」。",
+        Dock = DockStyle.Fill,
+        TextAlign = ContentAlignment.MiddleCenter,
+    };
+
+    // ---- log ----
+    private readonly Panel _logPanel = new() { Dock = DockStyle.Bottom, Height = LogCollapsedHeight, BackColor = Theme.Window, Padding = new Padding(Gutter, 12, Gutter, 0) };
+    private readonly Panel _logFrame = new() { Dock = DockStyle.Fill, BackColor = Theme.Surface };
+    private readonly Label _logTitle = new() { Text = "執行紀錄", AutoSize = true, Left = 12, Top = 10 };
+    private readonly Label _lastLogLabel = new() { AutoSize = false, AutoEllipsis = true, Left = 80, Top = 11, Height = 18 };
+    private readonly Button _openLogButton = new() { Text = "開啟 Log 資料夾", Size = new Size(112, 26), Top = 5 };
+    private readonly Button _toggleLogButton = new() { Text = "展開 ▾", Size = new Size(64, 26), Top = 5 };
+    private readonly TextBox _logBox = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None, Left = 12, Top = 38, Visible = false };
+
+    // ---- status bar ----
+    private readonly Panel _statusBar = new() { Dock = DockStyle.Bottom, Height = 34, BackColor = Theme.Window };
+    private readonly Label _statusLabel = new() { AutoSize = true, Left = Gutter, Top = 10 };
+    private readonly Label _pathLabel = new() { AutoSize = true, Top = 10 };
+
     private readonly StreamWriter? _logFileWriter;
     private readonly string _logFilePath;
 
@@ -89,263 +76,461 @@ internal sealed class MainForm : Form
         }
 
         Text = "GDriveDownloader - Google Drive 影片下載器";
-        Width = 1000;
-        Height = 720;
-        MinimumSize = new Size(760, 560);
+        ClientSize = new Size(1000, 700);
+        MinimumSize = new Size(820, 560);
         StartPosition = FormStartPosition.CenterScreen;
-
         Theme.ApplyForm(this);
         AppIcon.Apply(this);
+
         BuildLayout();
         WireEvents();
-
-        _outputDirBox.Text = AppPaths.DefaultDownloadDir;
-        UpdateOutputPathLabel();
-        UpdateTaskCounts();
+        UpdatePathLabels();
+        UpdateCounts();
 
         Load += async (_, _) =>
         {
-            Log($"Log 檔案：{_logFilePath}（測試時可直接把這個檔案傳給開發者）");
+            Log($"Log 檔案：{_logFilePath}");
             await RefreshLoginStatusAsync();
+            _weeklyTimer.Start();
+            await SyncIfDueAsync();
         };
     }
 
     private void BuildLayout()
     {
-        // ---- Top bar ----
-        var headerIcon = AppIcon.CreateBitmap(32);
-        if (headerIcon != null)
-        {
-            _iconBadge.BackColor = Theme.Surface;
-            _iconBadge.Controls.Add(new PictureBox { Image = headerIcon, SizeMode = PictureBoxSizeMode.CenterImage, Dock = DockStyle.Fill });
-        }
-        else
-        {
-            _iconBadge.Controls.Add(_iconGlyph);
-        }
+        // top bar
+        var headerIcon = AppIcon.CreateBitmap(48);
+        Control iconControl = headerIcon != null
+            ? new PictureBox { Image = headerIcon, SizeMode = PictureBoxSizeMode.Zoom, Size = new Size(40, 40), Location = new Point(Gutter, 14) }
+            : new Panel { BackColor = Theme.Accent, Size = new Size(40, 40), Location = new Point(Gutter, 14) };
         Theme.StyleHeading(_titleLabel);
         Theme.StyleCaption(_versionLabel);
         var version = Assembly.GetExecutingAssembly().GetName().Version;
-        _versionLabel.Text = version is null ? "版本未知" : $"版本 {version.Major}.{version.Minor}.{version.Build}";
+        _versionLabel.Text = version is null ? string.Empty : $"版本 {version.Major}.{version.Minor}.{version.Build}";
+        Theme.StyleSecondaryButton(_settingsButton);
+        _loginButton.Text = "檢查登入狀態中…";
+        Theme.StyleSecondaryButton(_loginButton);
+        _topBar.Controls.AddRange(new Control[] { iconControl, _titleLabel, _versionLabel, _loginButton, _settingsButton, Theme.MakeDivider() });
+        _topBar.Resize += (_, _) =>
+        {
+            _settingsButton.Left = _topBar.ClientSize.Width - Gutter - _settingsButton.Width;
+            _loginButton.Left = _settingsButton.Left - 8 - _loginButton.Width;
+        };
 
-        Theme.StylePrimaryButton(_loginButton);
-        Theme.StyleSecondaryButton(_openLogButton);
+        // input
+        _urlField.Placeholder = "貼上 Google Drive 影片網址，按 Enter 加入並自動開始下載";
+        Theme.StylePrimaryButton(_addButton);
+        Theme.StyleCaption(_hintLabel);
+        _inputPanel.Controls.AddRange(new Control[] { _urlField, _addButton, _hintLabel, Theme.MakeDivider() });
+        _inputPanel.Resize += (_, _) =>
+        {
+            _addButton.Left = _inputPanel.ClientSize.Width - Gutter - _addButton.Width;
+            _urlField.Width = _addButton.Left - 8 - _urlField.Left;
+        };
 
-        _topBar.Controls.Add(_iconBadge);
-        _topBar.Controls.Add(_titleLabel);
-        _topBar.Controls.Add(_versionLabel);
-        _topBar.Controls.Add(_loginButton);
-        _topBar.Controls.Add(_openLogButton);
-        _topBar.Controls.Add(Theme.MakeDivider());
-        _topBar.Resize += (_, _) => LayoutTopBarRight();
+        // list header
+        _listTitle.Font = Theme.HeaderFont;
+        _listTitle.ForeColor = Theme.TextPrimary;
+        Theme.StyleCaption(_countsLabel);
+        Theme.StyleSecondaryButton(_syncButton);
+        Theme.StyleGhostButton(_clearButton);
+        _listHeader.Controls.AddRange(new Control[] { _listTitle, _countsLabel, _syncButton, _clearButton });
+        _listHeader.Resize += (_, _) => LayoutListHeader();
 
-        // ---- Input panel ----
-        Theme.StyleLabel(_urlSectionLabel);
-        _urlSectionLabel.Font = Theme.SectionFont;
-        Theme.StyleTextBox(_urlBox);
-        _urlBox.Font = new Font(Theme.FontFamily, 10.5f, FontStyle.Regular);
-        Theme.StylePrimaryButton(_enqueueButton);
-        Theme.StyleCaption(_hintLabel1);
-        Theme.StyleCaption(_hintLabel2);
-        Theme.StyleSecondaryButton(_browseButton);
+        // list
+        Theme.StyleCaption(_emptyLabel);
+        _emptyLabel.Font = Theme.BodyFont;
+        _emptyLabel.BackColor = Theme.Surface;
+        _listFrame.Paint += (_, e) =>
+        {
+            using var pen = new Pen(Theme.Border);
+            e.Graphics.DrawRectangle(pen, 0, 0, _listFrame.Width - 1, _listFrame.Height - 1);
+        };
+        _listFrame.Controls.Add(_rows);
+        _listFrame.Controls.Add(_emptyLabel);
+        _emptyLabel.BringToFront();
+        _listHost.Controls.Add(_listFrame);
+        _rows.Layout += (_, _) => SizeRows();
 
-        _inputPanel.Controls.Add(_urlSectionLabel);
-        _inputPanel.Controls.Add(_urlBox);
-        _inputPanel.Controls.Add(_enqueueButton);
-        _inputPanel.Controls.Add(_hintLabel1);
-        _inputPanel.Controls.Add(_hintLabel2);
-        _inputPanel.Controls.Add(_browseButton);
-        _inputPanel.Controls.Add(Theme.MakeDivider());
-        _inputPanel.Resize += (_, _) => LayoutInputPanel();
+        // log
+        _logTitle.Font = Theme.SectionFont;
+        _logTitle.ForeColor = Theme.TextPrimary;
+        Theme.StyleCaption(_lastLogLabel);
+        Theme.StyleGhostButton(_openLogButton);
+        Theme.StyleGhostButton(_toggleLogButton);
+        _openLogButton.BackColor = _toggleLogButton.BackColor = Theme.Surface;
+        _openLogButton.Font = _toggleLogButton.Font = Theme.CaptionFont;
+        _logBox.Font = Theme.CaptionFont;
+        _logBox.ForeColor = Theme.TextSecondary;
+        _logBox.BackColor = Theme.Surface;
+        _logFrame.Controls.AddRange(new Control[] { _logTitle, _lastLogLabel, _openLogButton, _toggleLogButton, _logBox });
+        _logFrame.Paint += (_, e) =>
+        {
+            using var pen = new Pen(Theme.Border);
+            e.Graphics.DrawRectangle(pen, 0, 0, _logFrame.Width - 1, _logFrame.Height - 1);
+        };
+        _logFrame.Resize += (_, _) => LayoutLog();
+        _logPanel.Controls.Add(_logFrame);
 
-        // ---- Task list ----
-        Theme.StyleHeading(_taskListTitle);
-        _taskListTitle.Font = Theme.SectionFont;
-        Theme.StyleCaption(_taskCountsLabel);
-        Theme.StylePrimaryButton(_startButton);
-        Theme.StyleDangerButton(_stopButton);
+        // status bar
+        Theme.StyleCaption(_statusLabel);
+        Theme.StyleCaption(_pathLabel);
+        _statusBar.Controls.AddRange(new Control[] { _statusLabel, _pathLabel, Theme.MakeDivider(DockStyle.Top) });
+        _statusBar.Resize += (_, _) => _pathLabel.Left = _statusBar.ClientSize.Width - Gutter - _pathLabel.Width;
 
-        _taskListHeader.Controls.Add(_taskListTitle);
-        _taskListHeader.Controls.Add(_taskCountsLabel);
-        _taskListHeader.Controls.Add(_stopButton);
-        _taskListHeader.Controls.Add(_startButton);
-        _taskListHeader.Controls.Add(Theme.MakeDivider());
-        _taskListHeader.Resize += (_, _) => LayoutTaskListHeaderRight();
-
-        Theme.StyleCaption(_emptyStateLabel);
-        _emptyStateLabel.ForeColor = Theme.TextSecondary;
-        _emptyStateLabel.Font = Theme.BodyFont;
-
-        var listHost = new Panel { Dock = DockStyle.Fill };
-        listHost.Controls.Add(_taskListFlow);
-        listHost.Controls.Add(_emptyStateLabel);
-        _emptyStateLabel.BringToFront();
-        _taskListFlow.Resize += (_, _) => ResizeAllCards();
-
-        _taskListPanel.Controls.Add(listHost);
-        _taskListPanel.Controls.Add(_taskListHeader);
-
-        // ---- Log panel ----
-        Theme.StyleLabel(_logSectionLabel);
-        _logSectionLabel.Font = Theme.SectionFont;
-        Theme.StyleTextBox(_logBox);
-        _logPanel.Controls.Add(_logBox);
-        _logPanel.Controls.Add(_logSectionLabel);
-        _logPanel.Controls.Add(Theme.MakeDivider());
-        _logPanel.Resize += (_, _) => LayoutLogPanel();
-
-        // ---- Status bar ----
-        Theme.StyleCaption(_statusCountsLabel);
-        Theme.StyleCaption(_outputPathLabel);
-        _statusBar.Controls.Add(_statusCountsLabel);
-        _statusBar.Controls.Add(_outputPathLabel);
-        var topDivider = new Panel { Dock = DockStyle.Top, Height = 1, BackColor = Theme.Border };
-        _statusBar.Controls.Add(topDivider);
-        _statusBar.Resize += (_, _) => LayoutStatusBarRight();
-
-        // Docking order matters: last added Dock=Top/Bottom ends up closest to Fill.
-        Controls.Add(_taskListPanel);
+        // Dock order: the last control added docks first (outermost).
+        Controls.Add(_listHost);
         Controls.Add(_logPanel);
         Controls.Add(_statusBar);
+        Controls.Add(_listHeader);
         Controls.Add(_inputPanel);
         Controls.Add(_topBar);
-        Controls.Add(_outputDirBox);
-
-        LayoutTopBarRight();
-        LayoutInputPanel();
-        LayoutTaskListHeaderRight();
-        LayoutLogPanel();
-        LayoutStatusBarRight();
     }
 
-    private void LayoutTopBarRight()
+    private void LayoutListHeader()
     {
-        var right = _topBar.ClientSize.Width - 16;
-        _openLogButton.Left = right - _openLogButton.Width;
-        _loginButton.Left = _openLogButton.Left - 8 - _loginButton.Width;
+        _countsLabel.Left = _listTitle.Right + 10;
+        _clearButton.Left = _listHeader.ClientSize.Width - Gutter - _clearButton.Width;
+        _syncButton.Left = _clearButton.Left - 8 - _syncButton.Width;
     }
 
-    private void LayoutInputPanel()
+    private void LayoutLog()
     {
-        var right = _inputPanel.ClientSize.Width - 16;
-        _enqueueButton.Left = right - _enqueueButton.Width;
-        _urlBox.Width = Math.Max(120, _enqueueButton.Left - 8 - _urlBox.Left);
-        _browseButton.Left = right - _browseButton.Width;
-        _hintLabel2.Left = 16;
-        _hintLabel2.Top = _hintLabel1.Bottom + 4;
+        var right = _logFrame.ClientSize.Width - 8;
+        _toggleLogButton.Left = right - _toggleLogButton.Width;
+        _openLogButton.Left = _toggleLogButton.Left - 4 - _openLogButton.Width;
+        _lastLogLabel.Width = Math.Max(40, _openLogButton.Left - 12 - _lastLogLabel.Left);
+        _logBox.SetBounds(12, 38, Math.Max(40, _logFrame.ClientSize.Width - 24), Math.Max(20, _logFrame.ClientSize.Height - 46));
     }
 
-    private void LayoutTaskListHeaderRight()
+    private void SizeRows()
     {
-        var right = _taskListHeader.ClientSize.Width - 12;
-        _startButton.Left = right - _startButton.Width;
-        _stopButton.Left = _startButton.Left - 8 - _stopButton.Width;
-        _taskCountsLabel.Left = _stopButton.Left - 16 - _taskCountsLabel.Width;
-    }
-
-    private void LayoutLogPanel()
-    {
-        _logBox.Width = _logPanel.ClientSize.Width - 32;
-        _logBox.Height = _logPanel.ClientSize.Height - 36;
-    }
-
-    private void LayoutStatusBarRight()
-    {
-        _outputPathLabel.Left = _statusBar.ClientSize.Width - 16 - _outputPathLabel.Width;
-    }
-
-    private void ResizeAllCards()
-    {
-        // FlowLayoutPanel doesn't stretch children to its own width, so each card's
-        // width is kept in sync by hand (minus a little room for the scrollbar).
-        var width = Math.Max(200, _taskListFlow.ClientSize.Width - 20);
-        foreach (var item in _queue)
+        var width = _rows.ClientSize.Width;
+        foreach (Control row in _rows.Controls)
         {
-            item.Card?.SetWidth(width);
+            if (row.Width != width)
+            {
+                row.Width = width;
+            }
         }
     }
 
     private void WireEvents()
     {
-        _enqueueButton.Click += (_, _) => EnqueueCurrentUrl();
-        _urlBox.KeyDown += (_, e) =>
+        _addButton.Click += (_, _) => AddFromInput();
+        _urlField.Box.KeyDown += (_, e) =>
         {
             if (e.KeyCode == Keys.Enter)
             {
                 e.SuppressKeyPress = true;
-                EnqueueCurrentUrl();
+                AddFromInput();
             }
         };
         _loginButton.Click += async (_, _) => await OpenLoginAsync();
-        _browseButton.Click += (_, _) => BrowseOutputDir();
-        _startButton.Click += async (_, _) => await StartQueueAsync();
-        _stopButton.Click += (_, _) => StopQueue();
-        _openLogButton.Click += (_, _) => OpenLogFolder();
-
-        FormClosed += (_, _) => _logFileWriter?.Dispose();
-    }
-
-    private void UpdateOutputPathLabel()
-    {
-        _hintLabel2.Text = $"下載資料夾：{_outputDirBox.Text}";
-        _outputPathLabel.Text = $"儲存位置：{_outputDirBox.Text}";
-        LayoutStatusBarRight();
-        LayoutInputPanel();
-    }
-
-    private void Log(string message)
-    {
-        if (InvokeRequired)
+        _settingsButton.Click += (_, _) => OpenSettings();
+        _syncButton.Click += async (_, _) => await SyncAsync(automatic: false);
+        _clearButton.Click += (_, _) => ClearCompleted();
+        _openLogButton.Click += (_, _) => OpenFolder(AppPaths.LogsDir);
+        _toggleLogButton.Click += (_, _) => ToggleLog();
+        _weeklyTimer.Tick += async (_, _) => await SyncIfDueAsync();
+        FormClosing += OnFormClosing;
+        FormClosed += (_, _) =>
         {
-            BeginInvoke(new Action(() => Log(message)));
+            _weeklyTimer.Dispose();
+            _logFileWriter?.Dispose();
+        };
+    }
+
+    // ---------------- queue ----------------
+
+    private void AddFromInput()
+    {
+        var url = _urlField.Box.Text.Trim();
+        if (url.Length == 0)
+        {
             return;
         }
 
-        var line = $"[{DateTime.Now:HH:mm:ss}] {message}";
-        _logBox.AppendText(line + Environment.NewLine);
+        var fileId = DriveLink.TryGetFileId(url);
+        if (fileId is null || !url.Contains("drive.google.com", StringComparison.OrdinalIgnoreCase))
+        {
+            MessageBox.Show(this, "請貼上有效的 Google Drive 影片網址。", "網址格式錯誤", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
 
+        if (!Enqueue(url, fileId, title: null))
+        {
+            Log("這部影片已經在清單中。");
+        }
+
+        _urlField.Box.Clear();
+    }
+
+    /// <summary>Adds a task and starts it right away if a download slot is free.</summary>
+    private bool Enqueue(string url, string? fileId, string? title)
+    {
+        if (fileId != null && _queue.Any(q => q.FileId == fileId && q.Status != QueueStatus.Completed))
+        {
+            return false;
+        }
+
+        var item = new QueueItem(url, fileId, title);
+        var row = new TaskRow(item) { Width = _rows.ClientSize.Width, Margin = Padding.Empty };
+        row.StopRequested += (_, _) => item.Cts?.Cancel();
+        row.RemoveRequested += (_, _) => RemoveItem(item);
+        row.RetryRequested += (_, _) =>
+        {
+            item.ResetForRun();
+            item.Row?.Render();
+            StartNext();
+        };
+        row.OpenFolderRequested += (_, _) => RevealFile(item.OutputPath);
+        item.Row = row;
+        _queue.Add(item);
+        _rows.Controls.Add(row);
+        _emptyLabel.Visible = false;
+        UpdateCounts();
+        StartNext();
+        return true;
+    }
+
+    private void StartNext()
+    {
+        while (_queue.Count(q => q.IsActive) < _settings.MaxConcurrentDownloads)
+        {
+            var next = _queue.FirstOrDefault(q => q.Status == QueueStatus.Pending);
+            if (next is null)
+            {
+                break;
+            }
+
+            _ = RunItemAsync(next);
+        }
+
+        UpdateCounts();
+    }
+
+    private async Task RunItemAsync(QueueItem item)
+    {
+        // Mark active before the first await so StartNext counts this slot as taken.
+        item.Status = QueueStatus.Analyzing;
+        item.Elapsed.Restart();
+        using var cts = new CancellationTokenSource();
+        item.Cts = cts;
+        item.Row?.Render();
+
+        DownloadEngineResult result;
         try
         {
-            _logFileWriter?.WriteLine(line);
+            _ffmpegTask ??= ToolManager.EnsureFfmpegAsync(Log);
+            var ffmpeg = await _ffmpegTask;
+            Directory.CreateDirectory(_settings.DownloadDirectory);
+            var callbacks = new DownloadCallbacks
+            {
+                Log = message => Log($"[{item.Title}] {message}"),
+                Title = title => Update(item, () => item.Title = title),
+                Quality = quality => item.Quality = quality,
+                Phase = phase => Update(item, () => item.Status = phase switch
+                {
+                    DownloadPhase.Analyzing => QueueStatus.Analyzing,
+                    DownloadPhase.Downloading => QueueStatus.Downloading,
+                    _ => QueueStatus.Merging,
+                }),
+                VideoProgress = p => Update(item, () => item.Video = p),
+                AudioProgress = p => Update(item, () => item.Audio = p),
+                AudioAvailable = has => Update(item, () => item.HasAudio = has),
+                MergeProgress = f => Update(item, () => item.MergeFraction = f),
+            };
+            result = await DownloadEngine.RunAsync(item.Url, _settings.DownloadDirectory, ffmpeg, callbacks, cts.Token);
         }
-        catch
+        catch (OperationCanceledException)
         {
-            // Best effort; the on-screen log box remains the primary record.
+            result = DownloadEngineResult.Failed("已取消");
+        }
+        catch (Exception ex)
+        {
+            result = DownloadEngineResult.Failed(ex.Message);
+        }
+
+        item.Elapsed.Stop();
+        var cancelled = cts.IsCancellationRequested;
+        item.Cts = null;
+
+        if (item.RemoveWhenStopped)
+        {
+            item.Status = QueueStatus.Cancelled;
+            RemoveItem(item);
+        }
+        else if (result.Success && !cancelled)
+        {
+            item.Status = QueueStatus.Completed;
+            item.OutputPath = result.OutputPath;
+            item.OutputBytes = result.OutputPath != null && File.Exists(result.OutputPath) ? new FileInfo(result.OutputPath).Length : 0;
+            if (item.FileId != null && result.OutputPath != null)
+            {
+                _history.Record(item.FileId, result.Title ?? item.Title, result.OutputPath);
+            }
+
+            Log($"[{item.Title}] 下載完成：{result.OutputPath}");
+        }
+        else if (cancelled)
+        {
+            item.Status = QueueStatus.Cancelled;
+            Log($"[{item.Title}] 已停止。");
+        }
+        else
+        {
+            item.Status = QueueStatus.Failed;
+            item.ErrorMessage = result.ErrorMessage ?? "未知錯誤";
+            Log($"[{item.Title}] 下載失敗：{item.ErrorMessage}");
+        }
+
+        item.Row?.Render();
+        StartNext();
+    }
+
+    private void Update(QueueItem item, Action change)
+    {
+        if (InvokeRequired)
+        {
+            BeginInvoke(() => Update(item, change));
+            return;
+        }
+
+        change();
+        item.Row?.Render();
+        UpdateCounts();
+    }
+
+    private void RemoveItem(QueueItem item)
+    {
+        if (item.IsActive)
+        {
+            item.RemoveWhenStopped = true;
+            item.Cts?.Cancel();
+            return;
+        }
+
+        _queue.Remove(item);
+        if (item.Row != null)
+        {
+            _rows.Controls.Remove(item.Row);
+            item.Row.Dispose();
+            item.Row = null;
+        }
+
+        _emptyLabel.Visible = _queue.Count == 0;
+        UpdateCounts();
+    }
+
+    private void ClearCompleted()
+    {
+        foreach (var item in _queue.Where(q => q.Status == QueueStatus.Completed).ToList())
+        {
+            RemoveItem(item);
         }
     }
 
-    private void OpenLogFolder()
+    private void UpdateCounts()
     {
+        var active = _queue.Count(q => q.IsActive);
+        var pending = _queue.Count(q => q.Status == QueueStatus.Pending);
+        var done = _queue.Count(q => q.Status == QueueStatus.Completed);
+        var failed = _queue.Count(q => q.Status == QueueStatus.Failed);
+        _countsLabel.Text = $"下載中 {active} · 等待 {pending} · 已完成 {done}";
+        _statusLabel.Text = $"下載中 {active} 筆 · 等待 {pending} 筆 · 已完成 {done} 筆 · 失敗 {failed} 筆　（同時最多 {_settings.MaxConcurrentDownloads} 筆）";
+        LayoutListHeader();
+    }
+
+    // ---------------- source page sync ----------------
+
+    private async Task SyncIfDueAsync()
+    {
+        if (!_syncing && _settings.IsDueForWeeklySync(DateTime.UtcNow))
+        {
+            Log("距離上次讀取來源頁面已超過一週，自動檢查新影片…");
+            await SyncAsync(automatic: true);
+        }
+    }
+
+    private async Task SyncAsync(bool automatic)
+    {
+        if (_syncing)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_settings.SourcePageUrl))
+        {
+            if (!automatic)
+            {
+                MessageBox.Show(this, "請先在「設定」裡填入來源頁面網址。", "從來源頁面同步", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                OpenSettings();
+            }
+
+            return;
+        }
+
+        _syncing = true;
+        _syncButton.Enabled = false;
+        _syncButton.Text = "同步中…";
         try
         {
-            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{AppPaths.LogsDir}\"") { UseShellExecute = true });
+            var videos = await SourcePage.ReadAsync(_settings.SourcePageUrl, CancellationToken.None);
+            var plan = SourcePage.Plan(videos, _settings, _history);
+            var added = plan.Where(p => p.ShouldDownload).Count(p => Enqueue(DriveLink.ViewUrl(p.Video.FileId), p.Video.FileId, p.Video.Title));
+            _settings.LastSyncUtc = DateTime.UtcNow;
+            _settings.Save();
+            Log($"來源頁面讀取完成：共 {videos.Count} 部，新加入 {added} 部，略過 {plan.Count(p => !p.ShouldDownload)} 部。");
         }
-        catch
+        catch (Exception ex)
         {
-            MessageBox.Show(this, $"Log 資料夾：{AppPaths.LogsDir}", "開啟失敗", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            Log($"來源頁面讀取失敗：{ex.Message}");
         }
+        finally
+        {
+            _syncing = false;
+            _syncButton.Enabled = true;
+            _syncButton.Text = "從來源頁面同步";
+        }
+    }
+
+    // ---------------- settings, login, misc ----------------
+
+    private void OpenSettings()
+    {
+        using var form = new SettingsForm(_settings, _history);
+        if (form.ShowDialog(this) == DialogResult.OK)
+        {
+            UpdatePathLabels();
+            UpdateCounts();
+            StartNext();
+        }
+    }
+
+    private void UpdatePathLabels()
+    {
+        _hintLabel.Text = $"儲存位置：{_settings.DownloadDirectory}　·　公開影片不需登入，私人影片請先登入 Google";
+        _pathLabel.Text = $"儲存位置：{_settings.DownloadDirectory}";
+        _pathLabel.Left = _statusBar.ClientSize.Width - Gutter - _pathLabel.PreferredWidth;
     }
 
     private async Task RefreshLoginStatusAsync()
     {
-        _loginButton.Text = "檢查登入狀態中...";
         _loginButton.Enabled = false;
-
+        _loginButton.Text = "檢查登入狀態中…";
         var loggedIn = await LoginStatusChecker.IsLoggedInAsync();
-
         _loginButton.Enabled = true;
         if (loggedIn)
         {
             _loginButton.Text = "✓ 已登入 Google";
-            Theme.StyleSecondaryButton(_loginButton);
+            Theme.StyleSuccessButton(_loginButton);
         }
         else
         {
             _loginButton.Text = "登入 Google 帳號";
             Theme.StylePrimaryButton(_loginButton);
         }
-
-        LayoutTopBarRight();
     }
 
     private async Task OpenLoginAsync()
@@ -355,220 +540,82 @@ internal sealed class MainForm : Form
         await RefreshLoginStatusAsync();
     }
 
-    private void BrowseOutputDir()
+    private void ToggleLog()
     {
-        using var dialog = new FolderBrowserDialog { SelectedPath = _outputDirBox.Text };
-        if (dialog.ShowDialog(this) == DialogResult.OK)
+        var expand = !_logBox.Visible;
+        _logBox.Visible = expand;
+        _logPanel.Height = expand ? LogExpandedHeight : LogCollapsedHeight;
+        _toggleLogButton.Text = expand ? "收合 ▴" : "展開 ▾";
+        if (expand)
         {
-            _outputDirBox.Text = dialog.SelectedPath;
-            UpdateOutputPathLabel();
+            _logBox.SelectionStart = _logBox.TextLength;
+            _logBox.ScrollToCaret();
         }
     }
 
-    private void EnqueueCurrentUrl()
-    {
-        var url = _urlBox.Text.Trim();
-        if (url.Length == 0)
-        {
-            return;
-        }
-
-        if (!url.Contains("drive.google.com", StringComparison.OrdinalIgnoreCase))
-        {
-            MessageBox.Show(this, "請貼上有效的 Google Drive 連結。", "連結格式錯誤", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
-        }
-
-        var item = new QueueItem(url);
-        _queue.Add(item);
-
-        var card = new TaskCard(item);
-        card.SetWidth(Math.Max(200, _taskListFlow.ClientSize.Width - 20));
-        card.StopRequested += (_, _) => OnCardStopRequested(item);
-        item.Card = card;
-
-        _taskListFlow.Controls.Add(card);
-        _emptyStateLabel.Visible = false;
-
-        _urlBox.Clear();
-        UpdateTaskCounts();
-    }
-
-    private void OnCardStopRequested(QueueItem item)
-    {
-        switch (item.Status)
-        {
-            case QueueStatus.Downloading:
-                // The in-flight download is cancelled; DownloadOneAsync removes the
-                // card once it observes the cancellation instead of leaving behind
-                // a "cancelled" row the user has to dismiss separately.
-                item.RemoveAfterCompletion = true;
-                item.Cts?.Cancel();
-                item.Card?.SetStatus(QueueStatus.Downloading, "正在停止...");
-                break;
-            default:
-                RemoveItem(item);
-                break;
-        }
-    }
-
-    private void RemoveItem(QueueItem item)
-    {
-        _queue.Remove(item);
-        if (item.Card != null)
-        {
-            _taskListFlow.Controls.Remove(item.Card);
-            item.Card.Dispose();
-            item.Card = null;
-        }
-
-        _emptyStateLabel.Visible = _queue.Count == 0;
-        UpdateTaskCounts();
-    }
-
-    private async Task StartQueueAsync()
-    {
-        if (_cts != null)
-        {
-            return;
-        }
-
-        Directory.CreateDirectory(_outputDirBox.Text);
-
-        _cts = new CancellationTokenSource();
-        _startButton.Enabled = false;
-        _stopButton.Enabled = true;
-
-        try
-        {
-            var ffmpeg = await ToolManager.EnsureFfmpegAsync(Log);
-
-            // Index-based walk (not foreach) because a card's stop/remove button can
-            // delete a pending item from _queue while this loop is awaiting a
-            // different item's download; foreach would throw on that mutation.
-            var i = 0;
-            while (i < _queue.Count)
-            {
-                if (_cts.IsCancellationRequested)
-                {
-                    break;
-                }
-
-                var item = _queue[i];
-                if (item.Status != QueueStatus.Pending)
-                {
-                    i++;
-                    continue;
-                }
-
-                await DownloadOneAsync(item, ffmpeg, _cts.Token);
-
-                // If the item is still at index i, advance past it; if it was
-                // removed mid-download, index i now already points at the next
-                // item, so stay put instead of skipping it.
-                if (i < _queue.Count && ReferenceEquals(_queue[i], item))
-                {
-                    i++;
-                }
-            }
-
-            Log("佇列處理完畢。");
-        }
-        catch (Exception ex)
-        {
-            Log($"處理佇列時發生錯誤：{ex.Message}");
-        }
-        finally
-        {
-            _startButton.Enabled = true;
-            _stopButton.Enabled = false;
-            _cts?.Dispose();
-            _cts = null;
-        }
-    }
-
-    private void StopQueue()
-    {
-        _cts?.Cancel();
-        Log("已要求停止，將於目前項目結束後停止。");
-    }
-
-    private async Task DownloadOneAsync(QueueItem item, string? ffmpeg, CancellationToken outerToken)
-    {
-        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(outerToken);
-        item.Cts = linkedCts;
-
-        UpdateItemStatus(item, QueueStatus.Downloading, "分析畫質中...");
-        item.Card?.SetVideoProgress(null, "分析畫質中...");
-        item.Card?.SetAudioProgress(null, "分析畫質中...");
-
-        void OnAudioAvailable(bool hasAudio)
-        {
-            if (!hasAudio)
-            {
-                item.Card?.SetAudioUnavailable();
-            }
-        }
-
-        var result = await DownloadEngine.RunAsync(
-            item.Url,
-            _outputDirBox.Text,
-            ffmpeg,
-            Log,
-            (fraction, label) => item.Card?.SetVideoProgress(fraction, label),
-            (fraction, label) => item.Card?.SetAudioProgress(fraction, label),
-            OnAudioAvailable,
-            linkedCts.Token,
-            title => item.Card?.SetTitle(title));
-
-        item.Cts = null;
-
-        if (item.RemoveAfterCompletion)
-        {
-            RemoveItem(item);
-            return;
-        }
-
-        if (result.Success)
-        {
-            UpdateItemStatus(item, QueueStatus.Completed, $"完成：{Path.GetFileName(result.OutputPath)}");
-        }
-        else if (linkedCts.IsCancellationRequested)
-        {
-            UpdateItemStatus(item, QueueStatus.Cancelled, "已取消");
-        }
-        else
-        {
-            UpdateItemStatus(item, QueueStatus.Failed, result.ErrorMessage ?? "未知錯誤");
-            Log($"下載失敗：{item.Url} - {result.ErrorMessage}");
-        }
-    }
-
-    private void UpdateItemStatus(QueueItem item, QueueStatus status, string message)
+    private void Log(string message)
     {
         if (InvokeRequired)
         {
-            BeginInvoke(new Action(() => UpdateItemStatus(item, status, message)));
+            BeginInvoke(() => Log(message));
             return;
         }
 
-        item.Status = status;
-        item.Message = message;
-        item.Card?.SetStatus(status, message);
-
-        UpdateTaskCounts();
+        var line = $"[{DateTime.Now:HH:mm:ss}] {message}";
+        _logBox.AppendText(line + Environment.NewLine);
+        _lastLogLabel.Text = line;
+        try
+        {
+            _logFileWriter?.WriteLine(line);
+        }
+        catch
+        {
+            // The on-screen log remains available.
+        }
     }
 
-    private void UpdateTaskCounts()
+    private void RevealFile(string? path)
     {
-        var pending = _queue.Count(i => i.Status == QueueStatus.Pending);
-        var downloading = _queue.Count(i => i.Status == QueueStatus.Downloading);
-        var completed = _queue.Count(i => i.Status == QueueStatus.Completed);
-        var failed = _queue.Count(i => i.Status == QueueStatus.Failed);
+        if (path != null && File.Exists(path))
+        {
+            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+        }
+        else
+        {
+            OpenFolder(_settings.DownloadDirectory);
+        }
+    }
 
-        _taskCountsLabel.Text = $"等待 {pending} 筆 · 已完成 {completed} 筆";
-        _statusCountsLabel.Text = $"下載中 {downloading} 筆 · 等待 {pending} 筆 · 已完成 {completed} 筆 · 失敗 {failed} 筆";
+    private void OpenFolder(string folder)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = true });
+        }
+        catch
+        {
+            MessageBox.Show(this, folder, "開啟資料夾失敗", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+    }
 
-        LayoutTaskListHeaderRight();
+    private void OnFormClosing(object? sender, FormClosingEventArgs e)
+    {
+        var active = _queue.Count(q => q.IsActive);
+        if (active == 0)
+        {
+            return;
+        }
+
+        var answer = MessageBox.Show(this, $"還有 {active} 部影片正在下載，確定要結束嗎？未完成的下載會被中止。", "結束程式", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+        if (answer != DialogResult.Yes)
+        {
+            e.Cancel = true;
+            return;
+        }
+
+        foreach (var item in _queue.Where(q => q.IsActive))
+        {
+            item.Cts?.Cancel();
+        }
     }
 }
