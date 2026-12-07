@@ -61,7 +61,7 @@ internal sealed class SettingsForm : Form
         ClientSize = new Size(ContentWidth + Pad * 2, 800);
 
         BuildLayout();
-        ClientSize = new Size(ContentWidth + Pad * 2, _contentBottom + 20 + FooterHeight);
+        ClientSize = new Size(ContentWidth + Pad * 2, _contentBottom + 28 + FooterHeight);
 
         _folderField.Box.Text = settings.DownloadDirectory;
         _folderField.Box.ReadOnly = true;
@@ -140,7 +140,7 @@ internal sealed class SettingsForm : Form
         _list.Height = 232;
         _list.Font = Theme.BodyFont;
         _list.Columns.Add("不要下載", 72);
-        _list.Columns.Add("標題", ContentWidth - 72 - 190 - 4);
+        _list.Columns.Add("標題", ContentWidth - 72 - 190 - 4 - SystemInformation.VerticalScrollBarWidth);
         _list.Columns.Add("狀態", 190);
         _list.ItemChecked += (_, e) => OnItemChecked(e.Item);
         y += 232 + 6;
@@ -190,7 +190,7 @@ internal sealed class SettingsForm : Form
         var label = new Label { Text = text, AutoSize = true };
         Theme.StyleCaption(label);
         Place(label, Pad, y);
-        return y + 18;
+        return y + Math.Max(18, label.PreferredHeight);
     }
 
     private void Place(Control control, int x, int y, int? width = null)
