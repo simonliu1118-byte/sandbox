@@ -1,5 +1,43 @@
 # Sandbox Governance Changelog
 
+## 1.2.15 — 2026/12/07
+
+- `apps/GDriveDownloader/PROJECT_RULES.md` 新增第 9 節「正式發行與自動更新」：正式 Release 只由 `main` 手動執行專屬 workflow，核對 `BUILD = 0`、tag、`CHANGELOG.md` 與敏感資料（含來源頁面網址）；固定 tag／資產命名；依使用者要求比照 CYERPAutoInput 的自動更新流程（只接受本專案正式 tag、核對 SHA-256、閒置時倒數更新、失敗還原、保留使用者資料）。第 3 節新增畫質分析視窗須以 `CoreWebView2.IsMuted` 靜音；第 5 節固定使用 LGPL 版 ffmpeg。
+
+## 1.2.14 — 2026/12/07
+
+- `apps/GDriveDownloader/PROJECT_RULES.md` 第 4 節改寫佇列與介面規則：加入後自動開始、移除整體開始／停止按鈕、改為可設定同時下載數（1–5，預設 2）並排隊；任務改為精簡列，分析中轉圈、下載中視訊／音訊左右並排進度條、下載後單一合併進度條，每列各自停止／重試／開啟資料夾／移除，並提供「清除已完成」。新增來源頁面同步規則（網址只存於本機設定檔、不得進 Git；逐部「不要下載」與關鍵字忽略名單；略過已下載；同步一次依序加入全部；每週自動同步僅在程式開啟時執行）。第 6 節預設下載位置改為桌面，並明定 `settings.json`／`history.json` 的保存位置。
+
+## 1.2.13 — 2026/12/06
+
+- `apps/GDriveDownloader/PROJECT_RULES.md` 新增兩條規則：(1) 呼叫 ffmpeg 合併時必須持續讀取被轉向的輸出並以 `-nostdin -loglevel error` 執行，避免管線緩衝區填滿造成永久阻塞（實機曾卡在「正在合併」），合併失敗時保留視訊與音訊檔；(2) 應用程式圖示以 `assets/GDriveDownloader.svg` 為唯一來源（已經使用者目視確認），由 CI 產生多尺寸 ICO 並嵌入 exe，CI 須驗證 ICO entries 與最終 exe 的圖示。
+
+## 1.2.12 — 2026/12/06
+
+- `apps/GDriveDownloader/PROJECT_RULES.md` 第 2 節補充兩條下載規則：(1) 送出下載請求前必須補上 Drive 播放器自帶的未簽章參數（`alr`、`cpn`、`c`、`cver`、`rn`、`rbuf`、`srfvp`），讓 Google 回傳與使用者手動流程相同的文字轉址網址，而不是由原始伺服器以約 2 倍位元率限速供應；(2) 完整下載 6 秒後平均速度低於 1 MB/s 時，改用同一網址的 Range 分段請求從目前位元組接續，已下載部分保留。
+
+## 1.2.11 — 2026/12/05
+
+- `apps/GDriveDownloader/PROJECT_RULES.md` 第 2、4、5 節改寫下載機制：實際下載固定照使用者的手動流程，對移除 `range`／`ump` 後的 `videoplayback` 網址發出一次普通 HTTP GET 完整下載，並帶上已登入 WebView2 session 的 cookie 與瀏覽器標頭（User-Agent、Referer、Origin）；取消 1.2.10 的 WebView2 原生下載做法（實機測試下載從未開始），並移除先前「不得使用外部 HTTP client」的規則（該規則依據的 403 只發生在缺少瀏覽器標頭時，實測補上標頭即可正常下載）。另固定回應為文字網址時需跳轉（最多 6 次），以及連續 20 秒收不到資料即視為停滯。
+
+## 1.2.10 — 2026/11/30
+
+- `apps/GDriveDownloader/PROJECT_RULES.md` 第 2 節修正下載機制的根本做法：不得再用 CDP `Fetch.takeResponseBodyAsStream` + `IO.read` 讀取回應位元組寫檔（實測發現多個互不相關的檔案都會卡在完全相同的固定位元組數，代表是該 CDP 路徑本身的固定緩衝區限制，不是網路問題，重試無法解決）；改為固定用 CDP `Fetch.continueResponse` 只改寫 response header 加上 `Content-Disposition: attachment`，把回應交還 Chromium 原生下載管線（`CoreWebView2.DownloadStarting` / `CoreWebView2DownloadOperation`）處理實際的位元組寫檔與進度回報。
+
+## 1.2.9 — 2026/10/16
+
+- `apps/GDriveDownloader/PROJECT_RULES.md` 第 2 節修正「慢速來源完整下載到底」的規則：不得把速度門檻完全設為 0（實測會導致連線真的停滯時完全偵測不到，畫面卡住不報錯），改為保留遠低於一般門檻的最低速度（預設 2 KB/s、暖機 20 秒）分辨「真慢」與「停滯」，停滯時改用全新連線重試固定次數後才視為失敗；另外固定下載進度文字需依大小自動切換 KB／MB 顯示單位，不得固定只用 KB。
+
+## 1.2.8 — 2026/10/15
+
+- `apps/GDriveDownloader/PROJECT_RULES.md` 第 4 節補充兩項固定規則：(1) 同一項目內視訊／音訊兩條串流改為並行下載（各自獨立 `StreamFetcher`），不得回退成先視訊後音訊的循序做法，此規則與「跨項目循序、同一時間僅下載一個項目」並不衝突；(2) 主介面任務清單改採「一個項目一張卡片」呈現，每張卡片需同時顯示執行狀態與視訊／音訊各自的進度條，並提供各自的停止／移除按鈕；下載過程中的位元組數／速度等細節只能呈現在卡片進度條上，不得持續灌進執行紀錄文字區塊。
+
+## 1.2.7 — 2026/09/22
+
+- `apps/GDriveDownloader/PROJECT_RULES.md` 改寫畫質策略與登入狀態判斷權威：不得再使用 `yt-dlp` 或其他靜態猜測畫質清單、複製 cookie 給外部 HTTP client 的做法（實測會被 Google 判定非瀏覽器連線並回應 403）；改為固定用 WebView2 的 Chrome DevTools Protocol 實際播放並監聽 `videoplayback` 請求分類畫質，下載也透過同一個已登入瀏覽器 session 的 CDP `Fetch`/`IO` 串流完成。
+- 登入狀態判斷不得再限縮成少數固定 cookie 名稱白名單，改為即時查詢持久化 profile 是否存在 google.com 網域、名稱含 `SID`/`LSID` 的 session cookie。
+- 新增 `apps/GDriveDownloader/legacy/`：舊版（Bun + 受控 Chrome/Edge CDP）發行包可還原原始碼快照，僅供追溯，不屬於正式技術線。
+
 ## 1.2.6 — 2026/10/31
 
 - 依使用者停用決定，移除 `apps/TravelPlan/` 的 21 個檔案，包括 source、版本歷史與專案文件。
