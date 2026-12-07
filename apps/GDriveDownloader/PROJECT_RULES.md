@@ -76,7 +76,7 @@
 
 ## 9. 正式發行與自動更新
 
-- 正式 Release 只能由 `main` 以 `.github/workflows/gdrivedownloader-release.yml`（`workflow_dispatch`）建立；workflow 需核對 `VERSION`、`BUILD = 0`、tag 不存在、`CHANGELOG.md` 有該版段落，執行敏感資料掃描（含 `sites.google.com/`，確保來源頁面網址未進 repo），並驗證封裝內容只有 `GDriveDownloader.exe` 與 `ffmpeg.exe`、exe 圖示正確。
+- 正式 Release 只能由 `main` 以 `.github/workflows/gdrivedownloader-release.yml`（`workflow_dispatch`）建立；workflow 需核對 `VERSION`、`BUILD = 0`、tag 不存在、`CHANGELOG.md` 有該版段落，執行敏感資料掃描（含 Google 協作平台網域，確保來源頁面網址未進 repo；規則與文件描述此檢查時不得寫出該網域字串本身，否則會被掃描擋下），並驗證封裝內容只有 `GDriveDownloader.exe` 與 `ffmpeg.exe`、exe 圖示正確。
 - 版本身分：tag `GDriveDownloader-vX.Y.Z`，Release 標題 `GDriveDownloader VX.Y.Z`，資產 `GDriveDownloader_VX.Y.Z.zip`（內含單一 `GDriveDownloader` 資料夾）與 `GDriveDownloader_VX.Y.Z.zip.sha256`（`hash  檔名` 格式）。每版變更記錄於 `CHANGELOG.md`。
 - 自動更新流程依使用者要求（2026/12/07）比照同一使用者的 CYERPAutoInput：啟動約 20 秒後及每 4 小時查詢本 repo 的 GitHub Releases，只接受符合上述 tag 的正式版（排除 draft／prerelease，且 zip 與 `.sha256` 都必須是本 repo 該 tag 的下載網址），版本只比較 `X.Y.Z`；下載後必須核對 SHA-256，不符即放棄。
 - 只有在沒有下載中／排隊中的影片、沒有進行中的同步、且只開著主視窗時，才顯示 10 秒倒數後更新並重新開啟（「稍後再更新」延後 30 分鐘，倒數中開始工作即取消）；否則在程式關閉時套用、不自動重開。套用由程式結束後的 PowerShell 腳本執行：先備份將被覆蓋的檔案、再複製新版，失敗即還原備份並把結果留給下次啟動顯示，失敗後 8 小時再試。更新檢查或下載失敗只記入執行紀錄，不得中斷程式。
