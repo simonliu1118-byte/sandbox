@@ -1,6 +1,6 @@
 # GDriveDownloader Changelog
 
-## V0.1.0 — 2026/12/07
+## V1.0.0 — 2026/12/07
 
 首個正式版本。
 
