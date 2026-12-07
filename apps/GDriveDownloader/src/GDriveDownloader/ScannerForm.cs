@@ -15,12 +15,7 @@ internal sealed class ScannerForm : Form
     private readonly TaskCompletionSource<bool> _readySignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private DevToolsSession? _dts;
-    private int _totalRequestCount;
-    private readonly HashSet<string> _seenHosts = new();
-    private readonly List<string> _nearMissUrls = new();
     private readonly Dictionary<string, string> _pendingBodyRequests = new();
-    private readonly List<string> _capturedBodies = new();
-    private string? _lastPlaybackApiUrl;
 
     public ScannerForm(string fileId, TimeSpan collectWindow, Action<string>? log = null)
     {
@@ -172,14 +167,6 @@ internal sealed class ScannerForm : Form
             var rawBody = bodyResult.TryGetProperty("body", out var bodyProp) ? bodyProp.GetString() ?? string.Empty : string.Empty;
             var body = base64Encoded ? System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(rawBody)) : rawBody;
 
-            var truncated = body.Length > 4000 ? body[..4000] + "...(截斷)" : body;
-
-            lock (_capturedBodies)
-            {
-                _capturedBodies.Add($"URL: {url}\n內容：{truncated}");
-            }
-
-            _lastPlaybackApiUrl = url;
             var addedCount = ParsePlaybackApiResponse(body);
             if (addedCount > 0)
             {
@@ -194,12 +181,10 @@ internal sealed class ScannerForm : Form
                 _log?.Invoke($"目前累積候選來源：{breakdown}");
             }
         }
-        catch (Exception ex)
+        catch
         {
-            lock (_capturedBodies)
-            {
-                _capturedBodies.Add($"（讀取回應內容失敗：{ex.Message}）");
-            }
+            // Drive fires the playback API more than once; a body that can't be read
+            // (e.g. already evicted) is fine as long as another response parses.
         }
     }
 
@@ -322,31 +307,8 @@ internal sealed class ScannerForm : Form
         try
         {
             var url = e.Request.Uri;
-
-            _totalRequestCount++;
-            if (Uri.TryCreate(url, UriKind.Absolute, out var parsed))
-            {
-                lock (_seenHosts)
-                {
-                    _seenHosts.Add(parsed.Host);
-                }
-            }
-
             if (!url.Contains("videoplayback", StringComparison.OrdinalIgnoreCase))
             {
-                if (url.Contains("playback", StringComparison.OrdinalIgnoreCase) ||
-                    url.Contains("videodownload", StringComparison.OrdinalIgnoreCase) ||
-                    url.Contains(".googlevideo.com", StringComparison.OrdinalIgnoreCase))
-                {
-                    lock (_nearMissUrls)
-                    {
-                        if (_nearMissUrls.Count < 10)
-                        {
-                            _nearMissUrls.Add(url);
-                        }
-                    }
-                }
-
                 return;
             }
 
@@ -357,14 +319,6 @@ internal sealed class ScannerForm : Form
 
             if (info.Kind == StreamKind.Unknown)
             {
-                lock (_nearMissUrls)
-                {
-                    if (_nearMissUrls.Count < 10)
-                    {
-                        _nearMissUrls.Add($"[itag 無法辨識] {url}");
-                    }
-                }
-
                 return;
             }
 
@@ -425,26 +379,6 @@ internal sealed class ScannerForm : Form
         catch
         {
             // Title stays null; caller falls back to the file id.
-        }
-
-        var hostSample = string.Join(", ", _seenHosts.Take(15));
-        _log?.Invoke($"[診斷] 共攔截到 {_totalRequestCount} 筆請求，涉及 {_seenHosts.Count} 個 host：{hostSample}");
-        if (_nearMissUrls.Count > 0)
-        {
-            _log?.Invoke($"[診斷] 疑似相關但未辨識的網址（最多列 10 筆）：");
-            foreach (var nearMiss in _nearMissUrls)
-            {
-                _log?.Invoke($"[診斷]   {nearMiss}");
-            }
-        }
-
-        if (_capturedBodies.Count > 0)
-        {
-            _log?.Invoke($"[診斷] 抓到 {_capturedBodies.Count} 筆疑似播放 API 的回應內容：");
-            foreach (var body in _capturedBodies)
-            {
-                _log?.Invoke($"[診斷回應內容] {body}");
-            }
         }
 
         if (!IsDisposed)
