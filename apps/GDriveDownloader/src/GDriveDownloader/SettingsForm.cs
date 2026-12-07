@@ -20,6 +20,8 @@ internal sealed class SettingsForm : Form
     private readonly Button _folderButton = new() { Text = "變更…", Size = new Size(84, 36) };
     private readonly FieldBox _urlField = new();
     private readonly Button _readButton = new() { Text = "讀取清單", Size = new Size(96, 36) };
+    private const int FooterHeight = 58;
+    private int _contentBottom;
     private readonly Label _urlStatus = new() { AutoSize = false, Height = 18 };
     private readonly FlowLayoutPanel _tags = new() { Height = 30, WrapContents = false, AutoScroll = false };
     private readonly FieldBox _keywordField = new(30) { Width = 150 };
@@ -59,6 +61,7 @@ internal sealed class SettingsForm : Form
         ClientSize = new Size(ContentWidth + Pad * 2, 800);
 
         BuildLayout();
+        ClientSize = new Size(ContentWidth + Pad * 2, _contentBottom + 20 + FooterHeight);
 
         _folderField.Box.Text = settings.DownloadDirectory;
         _folderField.Box.ReadOnly = true;
@@ -75,6 +78,9 @@ internal sealed class SettingsForm : Form
 
         Shown += async (_, _) =>
         {
+            // Do not start with the read-only folder path focused and fully selected.
+            _folderField.Box.Select(0, 0);
+            ActiveControl = _list;
             if (!string.IsNullOrWhiteSpace(_urlField.Box.Text))
             {
                 await LoadListAsync();
@@ -131,13 +137,13 @@ internal sealed class SettingsForm : Form
         _skipDownloaded.CheckedChanged += (_, _) => RefreshStates();
         y += 24;
         Place(_list, Pad, y, ContentWidth);
-        _list.Height = 260;
+        _list.Height = 232;
         _list.Font = Theme.BodyFont;
         _list.Columns.Add("不要下載", 72);
         _list.Columns.Add("標題", ContentWidth - 72 - 190 - 4);
         _list.Columns.Add("狀態", 190);
         _list.ItemChecked += (_, e) => OnItemChecked(e.Item);
-        y += 260 + 6;
+        y += 232 + 6;
         y = Caption("勾選＝不要下載（會記住這一部）。新出現在頁面上的影片預設會下載。", y);
         y += 18;
 
@@ -154,9 +160,10 @@ internal sealed class SettingsForm : Form
         Theme.StyleCaption(_lastSync);
         Place(_lastSync, Pad + _weekly.PreferredSize.Width + 12, y + 3);
         y += 26;
-        Caption("程式開著的時候才會自動讀取；若超過一週沒開，下次開啟時會立刻讀取一次。", y);
+        y = Caption("程式開著的時候才會自動讀取；若超過一週沒開，下次開啟時會立刻讀取一次。", y);
+        _contentBottom = y;
 
-        var footer = new Panel { Dock = DockStyle.Bottom, Height = 58, BackColor = Color.FromArgb(250, 251, 252) };
+        var footer = new Panel { Dock = DockStyle.Bottom, Height = FooterHeight, BackColor = Color.FromArgb(250, 251, 252) };
         footer.Controls.Add(Theme.MakeDivider(DockStyle.Top));
         Theme.StylePrimaryButton(_saveButton);
         Theme.StyleSecondaryButton(_cancelButton);

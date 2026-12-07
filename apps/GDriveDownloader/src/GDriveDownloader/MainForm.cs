@@ -205,7 +205,18 @@ internal sealed class MainForm : Form
 
     private void SizeRows()
     {
-        var width = _rows.ClientSize.Width;
+        // Work out whether the vertical scrollbar is needed ourselves: ClientSize lags behind
+        // while the panel is laying out, which left rows too wide and added a horizontal bar.
+        var contentHeight = 0;
+        foreach (Control row in _rows.Controls)
+        {
+            if (row.Visible)
+            {
+                contentHeight += row.Height + row.Margin.Vertical;
+            }
+        }
+
+        var width = _rows.Width - (contentHeight > _rows.Height ? SystemInformation.VerticalScrollBarWidth : 0);
         foreach (Control row in _rows.Controls)
         {
             if (row.Width != width)

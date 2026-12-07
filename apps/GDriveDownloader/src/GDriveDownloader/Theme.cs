@@ -79,7 +79,7 @@ internal static class Theme
     /// <summary>28×28 square button showing a Segoe MDL2 Assets glyph.</summary>
     public static void StyleIconButton(Button button, string glyph, bool danger = false)
     {
-        Flat(button, Surface, danger ? Danger : TextSecondary, danger ? DangerBorder : Border, danger ? Color.FromArgb(251, 236, 236) : AccentTint, AccentSoft);
+        Flat(button, Surface, danger ? Danger : TextSecondary, Border, danger ? Color.FromArgb(251, 236, 236) : AccentTint, AccentSoft);
         button.Font = IconFont;
         button.Text = glyph;
         button.Size = new Size(28, 28);
