@@ -1,5 +1,9 @@
 # Sandbox Governance Changelog
 
+## 1.2.16 — 2026/12/07
+
+- `apps/GDriveDownloader/PROJECT_RULES.md` 第 9 節改寫敏感資料掃描的描述，不再寫出被掃描的網域字串本身（原寫法讓正式 Release 的掃描擋下規則檔自己），並註明規則與文件不得寫出該字串。
+
 ## 1.2.15 — 2026/12/07
 
 - `apps/GDriveDownloader/PROJECT_RULES.md` 新增第 9 節「正式發行與自動更新」：正式 Release 只由 `main` 手動執行專屬 workflow，核對 `BUILD = 0`、tag、`CHANGELOG.md` 與敏感資料（含來源頁面網址）；固定 tag／資產命名；依使用者要求比照 CYERPAutoInput 的自動更新流程（只接受本專案正式 tag、核對 SHA-256、閒置時倒數更新、失敗還原、保留使用者資料）。第 3 節新增畫質分析視窗須以 `CoreWebView2.IsMuted` 靜音；第 5 節固定使用 LGPL 版 ffmpeg。
