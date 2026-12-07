@@ -55,6 +55,9 @@ internal sealed class ScannerForm : Form
         var env = await CoreWebView2Environment.CreateAsync(userDataFolder: AppPaths.WebView2ProfileDir);
         await _webView.EnsureCoreWebView2Async(env);
         _webView.CoreWebView2.Settings.UserAgent = BrowserIdentity.DesktopChromeUserAgent;
+        // Mute the whole page before it loads: the player starts with sound before any
+        // script can mute the <video> element, and the user does not need to hear it.
+        _webView.CoreWebView2.IsMuted = true;
 
         _dts = new DevToolsSession(_webView.CoreWebView2);
 
