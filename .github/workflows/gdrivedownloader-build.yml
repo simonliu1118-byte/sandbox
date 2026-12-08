@@ -139,6 +139,15 @@ jobs:
           }
           Copy-Item -Path $ffmpegExe.FullName -Destination 'publish/GDriveDownloader/ffmpeg.exe'
 
+      - name: Verify package contents
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Get-ChildItem 'publish/GDriveDownloader' -Filter *.pdb | Remove-Item
+          $names = ((Get-ChildItem 'publish/GDriveDownloader' -File).Name | Sort-Object) -join ','
+          Write-Host "Package: $names"
+          # Same check as the release workflow: the folder holds only these two files.
+          if ($names -ne 'ffmpeg.exe,GDriveDownloader.exe') { throw "Unexpected package contents: $names" }
+
       - uses: actions/upload-artifact@v4
         with:
           name: GDriveDownloader-${{ steps.version.outputs.slug }}
